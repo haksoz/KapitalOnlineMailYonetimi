@@ -37,6 +37,7 @@
                         <th scope="col" class="px-2 py-3 text-center text-xs font-medium text-blue-600 uppercase tracking-wider border-l border-gray-200">Aylık Taahhütlü</th>
                         <th scope="col" class="px-2 py-3 text-center text-xs font-medium text-gray-600 uppercase tracking-wider border-l border-gray-200">Aylık Taahhütsüz</th>
                         <th scope="col" class="px-2 py-3 text-center text-xs font-medium text-emerald-600 uppercase tracking-wider border-l border-gray-200">Yıllık Taahhütlü</th>
+                        <th scope="col" class="px-3 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider border-l border-gray-200">Güncelleme Tarihi</th>
                         <th scope="col" class="px-3 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider border-l border-gray-200">İşlem</th>
                     </tr>
                 </thead>
@@ -117,6 +118,9 @@
                                     </div>
                                 </div>
                             </td>
+                            <td class="px-3 py-3 whitespace-nowrap text-center text-xs text-gray-600 border-l border-gray-100">
+                                {{ $product->latest_price_change_at?->format('d.m.Y') ?? '—' }}
+                            </td>
                             {{-- İşlem --}}
                             <td class="px-3 py-3 whitespace-nowrap text-right text-xs border-l border-gray-100">
                                 <a href="{{ route('products.show', $product) }}" class="text-blue-600 hover:text-blue-800 font-medium">Detay</a>
@@ -130,7 +134,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="6" class="px-4 py-8 text-center text-sm text-gray-500">Henüz ürün eklenmemiş.</td>
+                            <td colspan="7" class="px-4 py-8 text-center text-sm text-gray-500">Henüz ürün eklenmemiş.</td>
                         </tr>
                     @endforelse
                 </tbody>

@@ -16,7 +16,9 @@ class ProductController extends Controller
     public function index(Request $request): View
     {
         $query = Product::query()
-            ->with('serviceProvider:id,name,code');
+            ->with('serviceProvider:id,name,code')
+            ->withMax('priceHistories as latest_price_change_at', 'created_at')
+            ->withCasts(['latest_price_change_at' => 'datetime']);
 
         if ($request->filled('search')) {
             $search = $request->string('search')->toString();
