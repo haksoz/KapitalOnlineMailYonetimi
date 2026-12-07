@@ -23,7 +23,7 @@ class SalesInvoiceController extends Controller
         $paymentStatus = $request->get('payment_status');
 
         $query = SalesInvoice::query()
-            ->with(['customerCari', 'lines.pendingBilling.subscription.product']);
+            ->with(['customerCari', 'lines.pendingBilling.subscription.product', 'lines.pendingBilling.subscription.quantityChanges', 'lines.pendingBilling.subscription.quantityHistories']);
 
         if ($search) {
             $query->where(function ($q) use ($search) {
@@ -256,7 +256,7 @@ class SalesInvoiceController extends Controller
             ->with('success', 'Fatura eşleştirildi. Fatura no ve tarih kaydedildi.');
     }
 
-    public function create(Request $request): View|RedirectResponse
+    public function create(Request $request, PendingBillingService $pendingBillingService): View|RedirectResponse
     {
         $customerCaris = Cari::whereIn('cari_type', ['customer', 'both'])
             ->orderBy('name')
@@ -275,7 +275,7 @@ class SalesInvoiceController extends Controller
 
         if ($ids !== []) {
             $pendingBillings = PendingBilling::query()
-                ->with(['subscription.product', 'subscription.customerCari'])
+                ->with(['subscription.product', 'subscription.customerCari', 'subscription.quantityChanges', 'subscription.quantityHistories'])
                 ->whereIn('status', [PendingBilling::STATUS_PENDING, PendingBilling::STATUS_POSTPONED])
                 ->whereIn('id', $ids)
                 ->orderBy('period_start')
@@ -296,7 +296,7 @@ class SalesInvoiceController extends Controller
             $fromSelection = true;
         } elseif ($customerCariId) {
             $pendingBillings = PendingBilling::query()
-                ->with(['subscription.product', 'subscription.customerCari'])
+                ->with(['subscription.product', 'subscription.customerCari', 'subscription.quantityChanges', 'subscription.quantityHistories'])
                 ->where('status', PendingBilling::STATUS_PENDING)
                 ->whereHas('subscription', fn ($q) => $q->where('customer_cari_id', $customerCariId))
                 ->orderBy('period_start')
@@ -321,6 +321,9 @@ class SalesInvoiceController extends Controller
         }
 
         $usdEfektifSelling = $this->getUsdEfektifSelling();
+        $saleAmounts = $pendingBillings->mapWithKeys(fn (PendingBilling $billing) => [
+            $billing->id => $pendingBillingService->saleAmountForOrder($billing, $usdEfektifSelling),
+        ]);
 
         return view('sales-invoices.create', [
             'customerCaris' => $customerCaris,
@@ -328,7 +331,7 @@ class SalesInvoiceController extends Controller
             'pendingBillings' => $pendingBillings,
             'accumulatedFarkBySubscription' => $accumulatedFarkBySubscription,
             'fromSelection' => $fromSelection,
-            'usdEfektifSelling' => $usdEfektifSelling,
+            'saleAmounts' => $saleAmounts,
         ]);
     }
 
@@ -346,27 +349,6 @@ class SalesInvoiceController extends Controller
             ->first();
 
         return $usdLast?->forex_selling !== null && $usdLast->forex_selling !== '' ? (float) $usdLast->forex_selling : null;
-    }
-
-    private function baseSatisTlForPendingBilling(PendingBilling $pb, ?float $usdRate): float
-    {
-        $val = $pb->actual_satis_tl ?? $pb->expected_satis_tl;
-        if ($val !== null && $val !== '') {
-            return (float) $val;
-        }
-        if ($usdRate === null) {
-            return 0.0;
-        }
-        $sub = $pb->subscription;
-        $usdAlis = $sub->usd_birim_alis !== null && $sub->usd_birim_alis !== '' ? (float) $sub->usd_birim_alis : null;
-        $usdSatis = $sub->usd_birim_satis !== null && $sub->usd_birim_satis !== '' ? (float) $sub->usd_birim_satis : null;
-        if ($usdAlis === null || $usdAlis <= 0 || $usdSatis === null) {
-            return 0.0;
-        }
-        $qty = (int) $sub->quantity;
-        $alisKdvHaric = $usdAlis * $qty * $usdRate;
-
-        return $alisKdvHaric * ($usdSatis / $usdAlis);
     }
 
     public function store(Request $request, PendingBillingService $pendingBillingService): RedirectResponse
@@ -404,7 +386,7 @@ class SalesInvoiceController extends Controller
         ));
 
         $pendingBillings = PendingBilling::query()
-            ->with('subscription')
+            ->with(['subscription.quantityChanges', 'subscription.quantityHistories'])
             ->whereIn('id', $ids)
             ->where('status', PendingBilling::STATUS_PENDING)
             ->whereHas('subscription', fn ($q) => $q->where('customer_cari_id', $customerCariId))
@@ -448,14 +430,10 @@ class SalesInvoiceController extends Controller
 
         // Faturalama anında beklenen alış/satış tutarlarını snapshot olarak kaydet.
         // Böylece kur güncellense bile, faturalanan kayıtların beklenen değerleri değişmez.
-        if ($usdRate !== null) {
-            foreach ($pendingBillings as $pb) {
-                $missingExpectedAlis = $pb->expected_alis_tl === null || $pb->expected_alis_tl === '';
-                $missingExpectedSatis = $pb->expected_satis_tl === null || $pb->expected_satis_tl === '';
-                if ($missingExpectedAlis || $missingExpectedSatis) {
-                    $pendingBillingService->refreshAmountsForRecord($pb, $usdRate);
-                    $pb->refresh();
-                }
+        foreach ($pendingBillings as $pb) {
+            if ($pb->expectedAmountsNeedQuantityCorrection() || $pb->expected_alis_tl === null || $pb->expected_satis_tl === null) {
+                $rate = $pendingBillingService->rateForQuantityCorrection($pb, $usdRate);
+                $pendingBillingService->refreshAmountsForRecord($pb, $rate);
             }
         }
 
@@ -496,6 +474,7 @@ class SalesInvoiceController extends Controller
             // Faturalandığında fatura tutarı kesinleşen satış olarak kayda yazılır
             $pb->update([
                 'status' => PendingBilling::STATUS_INVOICED,
+                'period_quantity' => $pb->quantityForPeriod(),
                 'actual_satis_tl' => $lineAmount,
             ]);
         }
@@ -561,6 +540,8 @@ class SalesInvoiceController extends Controller
             'customerCari',
             'lines.pendingBilling.subscription.product',
             'lines.pendingBilling.subscription.customerCari',
+            'lines.pendingBilling.subscription.quantityChanges',
+            'lines.pendingBilling.subscription.quantityHistories',
         ]);
 
         return view('sales-invoices.show', ['salesInvoice' => $sales_invoice]);

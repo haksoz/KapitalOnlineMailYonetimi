@@ -36,7 +36,7 @@
                 </div>
                 <div>
                     <x-input-label for="quantity" value="Alış adeti *" />
-                    <x-text-input id="quantity" name="quantity" type="number" min="1" class="mt-1 block w-full" :value="old('quantity', $pendingBilling->subscription->quantity)" required />
+                    <x-text-input id="quantity" name="quantity" type="number" min="1" class="mt-1 block w-full" :value="old('quantity', $pendingBilling->quantityForPeriod())" required />
                     <p class="mt-1 text-xs text-gray-500">Farklıysa abonelik adeti fatura tarihi ile güncellenir.</p>
                     @error('quantity')
                         <p class="mt-1 text-sm text-red-600">{{ $message }}</p>

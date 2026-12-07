@@ -107,21 +107,7 @@
                         <tbody class="bg-white divide-y divide-gray-200">
                             @foreach ($pendingBillings as $pb)
                                 @php
-                                    $amount = $pb->actual_satis_tl ?? $pb->expected_satis_tl;
-                                    if ($amount === null || $amount === '') {
-                                        $usdRate = $usdEfektifSelling ?? null;
-                                        if ($usdRate !== null) {
-                                            $sub = $pb->subscription;
-                                            $usdAlis = $sub->usd_birim_alis !== null && $sub->usd_birim_alis !== '' ? (float) $sub->usd_birim_alis : null;
-                                            $usdSatis = $sub->usd_birim_satis !== null && $sub->usd_birim_satis !== '' ? (float) $sub->usd_birim_satis : null;
-                                            if ($usdAlis !== null && $usdAlis > 0 && $usdSatis !== null) {
-                                                $qty = (int) $sub->quantity;
-                                                $alisKdvHaric = $usdAlis * $qty * $usdRate;
-                                                $amount = $alisKdvHaric * ($usdSatis / $usdAlis);
-                                            }
-                                        }
-                                    }
-                                    $amount = $amount !== null && $amount !== '' ? (float) $amount : null;
+                                    $amount = $saleAmounts[$pb->id];
                                     $accFark = $accumulatedFarkBySubscription[$pb->subscription_id ?? 0] ?? 0;
                                     $showFarkCheckbox = $accFark != 0;
                                 @endphp

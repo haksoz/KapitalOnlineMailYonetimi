@@ -43,7 +43,7 @@ class PendingBillingController extends Controller
         }
 
         $query = PendingBilling::query()
-            ->with(['subscription.customerCari', 'subscription.product', 'salesInvoiceLine', 'expenseSettlementLine.expenseSettlement']);
+            ->with(['subscription.customerCari', 'subscription.product', 'subscription.quantityChanges', 'subscription.quantityHistories', 'salesInvoiceLine', 'expenseSettlementLine.expenseSettlement']);
 
         if ($status === 'deleted') {
             $query->onlyDeleted();
@@ -236,6 +236,7 @@ class PendingBillingController extends Controller
         $supplierPayload = [
             'supplier_invoice_number' => $validated['supplier_invoice_number'],
             'supplier_invoice_date' => $effectiveDate,
+            'supplier_invoice_quantity' => $newQuantity,
             'actual_alis_tl' => $validated['actual_alis_tl'],
         ];
         // Beklemede/ertelendi iken alış faturası geldiğinde beklenen alış 0 TL (faturalamada snapshot)
@@ -248,7 +249,7 @@ class PendingBillingController extends Controller
         if ((float) $subscription->usd_birim_alis > 0 && $subscription->usd_birim_satis !== null) {
             $satisFromAlis = (float) $validated['actual_alis_tl'] * ((float) $subscription->usd_birim_satis / (float) $subscription->usd_birim_alis);
         } elseif ($subscription->isTry() && $subscription->usd_birim_satis !== null) {
-            $satisFromAlis = (float) $subscription->usd_birim_satis * (int) $subscription->quantity;
+            $satisFromAlis = (float) $subscription->usd_birim_satis * $newQuantity;
         }
 
         $line = $pending_billing->salesInvoiceLine;
@@ -287,6 +288,7 @@ class PendingBillingController extends Controller
         $pending_billing->update([
             'supplier_invoice_number' => null,
             'supplier_invoice_date' => null,
+            'supplier_invoice_quantity' => null,
             'actual_alis_tl' => null,
             'expected_alis_tl' => null,
             'expected_satis_tl' => null,
@@ -742,10 +744,12 @@ class PendingBillingController extends Controller
             $subscription = $row['subscription'];
             $pendingBilling = $row['pending_billing'];
             $amount = $row['amount'];
+            $newQuantity = (int) round($row['quantity']);
 
             $xmlPayload = [
                 'supplier_invoice_number' => $invoiceNo,
                 'supplier_invoice_date' => $issueDate,
+                'supplier_invoice_quantity' => $newQuantity > 0 ? $newQuantity : null,
                 'actual_alis_tl' => $amount,
             ];
             if (in_array($pendingBilling->status, [PendingBilling::STATUS_PENDING, PendingBilling::STATUS_POSTPONED], true)) {
@@ -757,7 +761,7 @@ class PendingBillingController extends Controller
             if ((float) $subscription->usd_birim_alis > 0 && $subscription->usd_birim_satis !== null) {
                 $satisFromAlis = (float) $amount * ((float) $subscription->usd_birim_satis / (float) $subscription->usd_birim_alis);
             } elseif ($subscription->isTry() && $subscription->usd_birim_satis !== null) {
-                $satisFromAlis = (float) $subscription->usd_birim_satis * (int) $subscription->quantity;
+                $satisFromAlis = (float) $subscription->usd_birim_satis * $pendingBilling->quantityForPeriod();
             }
 
             $salesLine = $pendingBilling->salesInvoiceLine;
@@ -773,7 +777,6 @@ class PendingBillingController extends Controller
             }
 
             // XML satırlarındaki adet toplamına göre abonelik miktarını güncelle
-            $newQuantity = (int) round($row['quantity']);
             $previousQuantity = (int) $subscription->quantity;
             if ($newQuantity > 0 && $newQuantity !== $previousQuantity) {
                 SubscriptionQuantityChange::create([

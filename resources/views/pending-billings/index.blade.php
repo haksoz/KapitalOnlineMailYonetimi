@@ -148,7 +148,7 @@
                             $useSnapshotForExpected = $pb->status === 'invoiced';
                             $usdAlis = $sub->usd_birim_alis !== null && $sub->usd_birim_alis !== '' ? (float) $sub->usd_birim_alis : null;
                             $usdSatis = $sub->usd_birim_satis !== null && $sub->usd_birim_satis !== '' ? (float) $sub->usd_birim_satis : null;
-                            $qty = (int) ($sub->quantity ?? 1);
+                            $qty = $pb->quantityForPeriod();
                             $actualAlis = isset($pb->actual_alis_tl) && $pb->actual_alis_tl !== '' && $pb->actual_alis_tl !== null ? (float) $pb->actual_alis_tl : null;
                             $alisKdvHaric = null;
                             $satisTl = null;
@@ -226,7 +226,7 @@
                                 @endif
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm text-right text-gray-700">
-                                {{ $sub->quantity ?? 1 }}
+                                {{ $qty }}
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-600">{{ $donemLabel }}</td>
                             <td class="px-4 py-3 text-sm text-right text-gray-800">

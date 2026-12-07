@@ -39,7 +39,7 @@ class PendingBillingService
             return false;
         }
 
-        $quantity = (int) $subscription->quantity;
+        $quantity = $pendingBilling->quantityForPeriod();
         $isTry = $subscription->isTry();
 
         // Alış faturası gelmişse beklenen alış 0 TL sabit; beklenen satışı orana göre yeniden hesapla
@@ -62,34 +62,7 @@ class PendingBillingService
             return true;
         }
 
-        if ($isTry) {
-            $alisTl = ($birimAlis !== null && $birimAlis > 0) ? $birimAlis * $quantity : 0.0;
-            $satisTl = null;
-
-            if ($birimSatis !== null) {
-                if ($birimAlis !== null && $birimAlis > 0) {
-                    $satisTl = $alisTl * ($birimSatis / $birimAlis);
-                } else {
-                    $satisTl = $birimSatis * $quantity;
-                }
-            }
-
-            $pendingBilling->update([
-                'expected_alis_tl' => $alisTl,
-                'expected_satis_tl' => $satisTl,
-                'exchange_rate_used' => 1,
-                'amounts_updated_at' => now(),
-            ]);
-
-            return true;
-        }
-
-        // USD: kur gerekir; alış birimi zorunlu
-        if ($birimAlis === null || $birimAlis <= 0) {
-            return false;
-        }
-
-        if ($rate === null) {
+        if (! $isTry && $rate === null) {
             $usd = ExchangeRate::where('currency_code', 'USD')
                 ->where('effective_date', Carbon::today()->toDateString())
                 ->first();
@@ -104,24 +77,74 @@ class PendingBillingService
             }
         }
 
-        if ($rate === null) {
+        $amounts = $this->calculateUninvoicedAmounts($pendingBilling, $rate);
+        if ($amounts === null) {
             return false;
         }
 
-        $alisKdvHaric = $birimAlis * $quantity * $rate;
-        $satisTl = null;
-        if ($birimSatis !== null) {
-            $satisTl = $alisKdvHaric * ($birimSatis / $birimAlis);
-        }
-
-        $pendingBilling->update([
-            'expected_alis_tl' => $alisKdvHaric,
-            'expected_satis_tl' => $satisTl,
-            'exchange_rate_used' => $rate,
+        $pendingBilling->update($amounts + [
             'amounts_updated_at' => now(),
         ]);
 
         return true;
+    }
+
+    private function calculateUninvoicedAmounts(PendingBilling $billing, ?float $usdRate): ?array
+    {
+        $subscription = $billing->subscription;
+        $purchase = $subscription->usd_birim_alis;
+        $sale = $subscription->usd_birim_satis;
+        $rate = $subscription->isTry() ? 1.0 : $usdRate;
+
+        if (($purchase === null && $sale === null)
+            || (! $subscription->isTry() && ($rate === null || (float) $purchase <= 0))) {
+            return null;
+        }
+
+        $quantity = $billing->quantityForPeriod();
+
+        return [
+            'expected_alis_tl' => round(max(0.0, (float) $purchase) * $quantity * $rate, 2),
+            'expected_satis_tl' => $sale === null ? null : round((float) $sale * $quantity * $rate, 2),
+            'period_quantity' => $quantity,
+            'exchange_rate_used' => $rate,
+        ];
+    }
+
+    public function saleAmountForOrder(PendingBilling $billing, ?float $usdRate): ?float
+    {
+        if ($billing->actual_satis_tl !== null) {
+            return (float) $billing->actual_satis_tl;
+        }
+
+        $needsCorrection = $billing->expectedAmountsNeedQuantityCorrection();
+        if (! $needsCorrection && $billing->expected_satis_tl !== null) {
+            return (float) $billing->expected_satis_tl;
+        }
+
+        if ($billing->actual_alis_tl !== null) {
+            $subscription = $billing->subscription;
+            $purchase = (float) $subscription->usd_birim_alis;
+            $sale = $subscription->usd_birim_satis;
+            if ($sale !== null && $purchase > 0) {
+                return round((float) $billing->actual_alis_tl * ((float) $sale / $purchase), 2);
+            }
+
+            return $sale !== null && $subscription->isTry()
+                ? round((float) $sale * $billing->quantityForPeriod(), 2)
+                : null;
+        }
+
+        $rate = $this->rateForQuantityCorrection($billing, $usdRate);
+
+        return $this->calculateUninvoicedAmounts($billing, $rate)['expected_satis_tl'] ?? null;
+    }
+
+    public function rateForQuantityCorrection(PendingBilling $billing, ?float $usdRate): ?float
+    {
+        return $billing->exchange_rate_used !== null
+            ? (float) $billing->exchange_rate_used
+            : $usdRate;
     }
 
     /**
@@ -149,7 +172,7 @@ class PendingBillingService
         }
 
         $pending = PendingBilling::where('status', PendingBilling::STATUS_PENDING)
-            ->with('subscription')
+            ->with(['subscription.quantityChanges', 'subscription.quantityHistories'])
             ->get();
 
         $updated = 0;

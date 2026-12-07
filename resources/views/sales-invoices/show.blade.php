@@ -235,7 +235,7 @@
                     >@foreach ($salesInvoice->lines as $line)
 @php
     $sub = $line->pendingBilling->subscription;
-    $qty = max(1, (int) ($sub->quantity ?? 1));
+    $qty = max(1, $line->pendingBilling->quantityForPeriod());
     $unit = $qty > 0 ? ((float) $line->line_amount_tl / $qty) : (float) $line->line_amount_tl;
     $vat = $sub->vat_rate !== null ? (float) $sub->vat_rate : 20;
     $discount = 0;

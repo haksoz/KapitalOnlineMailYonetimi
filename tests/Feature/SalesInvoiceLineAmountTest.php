@@ -8,6 +8,7 @@ use App\Models\SalesInvoice;
 use App\Models\SalesInvoiceLine;
 use App\Models\Subscription;
 use App\Models\User;
+use App\Services\PendingBillingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -72,6 +73,53 @@ class SalesInvoiceLineAmountTest extends TestCase
             ->assertSessionHas('error', fn ($message) => str_contains($message, 'Geçerli bir XML'))
             ->assertSessionHasInput('xml_content', 'yanlışlıkla yazılan metin');
         $this->assertDatabaseCount('sales_invoices', 0);
+    }
+
+    public function test_postponed_order_uses_period_quantity_for_listing_and_sale(): void
+    {
+        [, $subscription, $order] = $this->makePendingOrder();
+        $subscription->update(['quantity' => 3]);
+        $subscription->quantityChanges()->create([
+            'previous_quantity' => 10,
+            'new_quantity' => 6,
+            'effective_date' => '2026-09-01',
+        ]);
+        $subscription->quantityHistories()->create([
+            'previous_quantity' => 6,
+            'new_quantity' => 3,
+            'effective_date' => '2026-10-01',
+        ]);
+        $order->update([
+            'period_quantity' => null,
+            'status' => PendingBilling::STATUS_POSTPONED,
+            'exchange_rate_used' => 2,
+            'expected_alis_tl' => 60,
+            'expected_satis_tl' => 120,
+        ]);
+
+        $this->actingAs($this->makeUser())
+            ->get(route('pending-billings.index', ['status' => 'postponed']))
+            ->assertOk()
+            ->assertViewHas('pendingBillings', fn ($orders) => $orders->first()->quantityForPeriod() === 10);
+
+        $this->get(route('sales-invoices.create', ['pending_billing_ids' => [$order->id]]))
+            ->assertOk()
+            ->assertViewHas('saleAmounts', fn ($amounts) => $amounts[$order->id] === 400.0);
+
+        $service = app(PendingBillingService::class);
+        $this->assertTrue($service->refreshAmountsForRecord($order->fresh(), 2));
+        $this->assertDatabaseHas('pending_billings', [
+            'id' => $order->id,
+            'period_quantity' => 10,
+            'expected_alis_tl' => 200,
+            'expected_satis_tl' => 400,
+        ]);
+        $this->assertSame(6, $order->fresh()->fill(['period_start' => '2026-09-01'])->quantityForPeriod());
+        $this->assertSame(3, $order->fresh()->fill(['period_start' => '2026-10-01'])->quantityForPeriod());
+
+        $order->update(['actual_alis_tl' => 175, 'expected_satis_tl' => 350, 'supplier_invoice_quantity' => 9]);
+        $this->assertSame(9, $order->fresh()->quantityForPeriod());
+        $this->assertSame(350.0, $service->saleAmountForOrder($order->fresh(), 2));
     }
 
     public function test_xml_matching_includes_multiple_periods_before_invoice_month(): void

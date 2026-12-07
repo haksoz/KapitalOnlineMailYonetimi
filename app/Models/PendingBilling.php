@@ -21,6 +21,7 @@ class PendingBilling extends Model
         'subscription_id',
         'period_start',
         'period_end',
+        'period_quantity',
         'status',
         'is_deleted',
         'expected_alis_tl',
@@ -29,6 +30,7 @@ class PendingBilling extends Model
         'amounts_updated_at',
         'supplier_invoice_number',
         'supplier_invoice_date',
+        'supplier_invoice_quantity',
         'actual_alis_tl',
         'supplier_invoice_total_tl',
         'supplier_invoice_total_diff_tl',
@@ -41,12 +43,14 @@ class PendingBilling extends Model
         return [
             'period_start' => 'date',
             'period_end' => 'date',
+            'period_quantity' => 'integer',
             'is_deleted' => 'boolean',
             'expected_alis_tl' => 'decimal:2',
             'expected_satis_tl' => 'decimal:2',
             'exchange_rate_used' => 'decimal:6',
             'amounts_updated_at' => 'datetime',
             'supplier_invoice_date' => 'date',
+            'supplier_invoice_quantity' => 'integer',
             'actual_alis_tl' => 'decimal:2',
             'supplier_invoice_total_tl' => 'decimal:2',
             'supplier_invoice_total_diff_tl' => 'decimal:2',
@@ -57,6 +61,10 @@ class PendingBilling extends Model
 
     protected static function booted(): void
     {
+        static::creating(function (PendingBilling $billing): void {
+            $billing->period_quantity ??= $billing->quantityForPeriod();
+        });
+
         static::addGlobalScope('not_deleted', function (Builder $builder): void {
             $builder->where('is_deleted', false);
         });
@@ -75,6 +83,50 @@ class PendingBilling extends Model
     public function subscription(): BelongsTo
     {
         return $this->belongsTo(Subscription::class);
+    }
+
+    public function quantityForPeriod(): int
+    {
+        if ($this->status === self::STATUS_INVOICED && $this->period_quantity !== null) {
+            return $this->supplier_invoice_quantity ?? $this->period_quantity;
+        }
+
+        return $this->supplier_invoice_quantity
+            ?? $this->historicalQuantity()
+            ?? $this->period_quantity
+            ?? (int) ($this->subscription?->quantity ?? 1);
+    }
+
+    public function expectedAmountsNeedQuantityCorrection(): bool
+    {
+        if ($this->actual_alis_tl !== null) {
+            return false;
+        }
+
+        $historicalQuantity = $this->historicalQuantity();
+
+        return $historicalQuantity !== null && $historicalQuantity !== $this->period_quantity;
+    }
+
+    public function historicalQuantity(): ?int
+    {
+        $subscription = $this->subscription;
+        if ($subscription === null || $this->period_start === null) {
+            return null;
+        }
+
+        // Manual changes can appear in both tables. Both copies carry the same quantities.
+        $changes = $subscription->quantityChanges->toBase()
+            ->concat($subscription->quantityHistories)
+            ->sortBy(['effective_date', 'created_at', 'id']);
+
+        $first = $changes->first();
+        if ($first === null) {
+            return null;
+        }
+
+        return $changes->last(fn ($change) => $change->effective_date->lte($this->period_start))?->new_quantity
+            ?? $first->previous_quantity;
     }
 
     public function salesInvoiceLine(): HasOne
