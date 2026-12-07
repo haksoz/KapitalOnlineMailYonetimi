@@ -190,7 +190,7 @@ XML;
         ]);
     }
 
-    public function test_store_adds_accumulated_fark_on_top_of_overridden_amount(): void
+    public function test_store_adds_only_the_remaining_fark_on_top_of_overridden_amount(): void
     {
         $user = $this->makeUser();
         [$customerCari, $subscription, $pendingBilling] = $this->makePendingOrder();
@@ -210,20 +210,57 @@ XML;
         $response = $this->actingAs($user)->post(route('sales-invoices.store'), [
             'customer_cari_id' => $customerCari->id,
             'pending_billing_ids' => [$pendingBilling->id],
-            'line_amounts' => [$pendingBilling->id => 300],
+            'line_amounts' => [$pendingBilling->id => 210],
             'add_fark' => [$pendingBilling->id],
         ]);
 
         $invoice = SalesInvoice::query()->latest('id')->firstOrFail();
         $response->assertRedirect(route('sales-invoices.show', $invoice));
-        $this->assertEquals(325.0, (float) $invoice->total_amount_tl);
+        $this->assertEquals(225.0, (float) $invoice->total_amount_tl);
 
         $pendingBilling->refresh();
-        $this->assertEquals(325.0, (float) $pendingBilling->actual_satis_tl);
+        $this->assertEquals(225.0, (float) $pendingBilling->actual_satis_tl);
+        $this->assertSame('25.00', $pendingBilling->applied_fee_difference_tl);
         $this->assertDatabaseHas('sales_invoice_lines', [
             'pending_billing_id' => $pendingBilling->id,
-            'line_amount_tl' => 325,
+            'line_amount_tl' => 225,
         ]);
+    }
+
+    public function test_manual_amounts_can_split_and_clear_prior_fee_balance_across_periods(): void
+    {
+        [$customer, $subscription, $november] = $this->makePendingOrder();
+        $november->update(['period_start' => '2026-11-01', 'period_end' => '2026-11-30']);
+        $december = $november->replicate()->fill(['period_start' => '2026-12-01', 'period_end' => '2026-12-31']);
+        $december->save();
+        $prior = $november->replicate()->fill([
+            'period_start' => '2026-10-01',
+            'period_end' => '2026-10-31',
+            'status' => PendingBilling::STATUS_INVOICED,
+            'fee_difference_tl' => 44,
+        ]);
+        $prior->save();
+
+        $this->actingAs($this->makeUser())
+            ->post(route('sales-invoices.store'), [
+                'customer_cari_id' => $customer->id,
+                'pending_billing_ids' => [$november->id, $december->id],
+                'line_amounts' => [$november->id => 222, $december->id => 222],
+            ])
+            ->assertRedirect();
+
+        $invoice = SalesInvoice::query()->sole();
+        $this->assertSame('444.00', $invoice->total_amount_tl);
+        $this->assertSame('22.00', $november->fresh()->applied_fee_difference_tl);
+        $this->assertSame('22.00', $december->fresh()->applied_fee_difference_tl);
+        $this->assertSame(0.0, PendingBilling::feeBalancesBySubscription([$subscription->id])[$subscription->id]);
+
+        $november->refresh()->update(['fee_difference_tl' => -22]);
+        $this->assertSame(0.0, PendingBilling::feeBalancesBySubscription([$subscription->id])[$subscription->id]);
+
+        $this->post(route('sales-invoices.revert', $invoice))->assertRedirect();
+        $this->assertSame(44.0, PendingBilling::feeBalancesBySubscription([$subscription->id])[$subscription->id]);
+        $this->assertNull($november->fresh()->applied_fee_difference_tl);
     }
 
     public function test_store_rejects_negative_line_amount(): void

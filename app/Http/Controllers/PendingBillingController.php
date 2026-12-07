@@ -98,21 +98,9 @@ class PendingBillingController extends Controller
             }
         }
 
-        // Abonelik bazında birikmiş fark (önceki faturalandırılmış kayıtlardaki fee_difference_tl toplamı)
-        $subscriptionIds = $pendingBillings->pluck('subscription_id')->unique()->filter()->values()->all();
-        $accumulatedFarkBySubscription = [];
-        if ($subscriptionIds !== []) {
-            $totals = PendingBilling::query()
-                ->where('status', PendingBilling::STATUS_INVOICED)
-                ->whereNotNull('fee_difference_tl')
-                ->whereIn('subscription_id', $subscriptionIds)
-                ->selectRaw('subscription_id, SUM(fee_difference_tl) as total')
-                ->groupBy('subscription_id')
-                ->get();
-            foreach ($totals as $row) {
-                $accumulatedFarkBySubscription[$row->subscription_id] = (float) $row->total;
-            }
-        }
+        $accumulatedFarkBySubscription = PendingBilling::feeBalancesBySubscription(
+            $pendingBillings->pluck('subscription_id')->unique()->values()->all()
+        );
 
         // Beklenen alış/satış için kur: önce bugünkü USD, yoksa son bilinen USD efektif satış
         $usdToday = ExchangeRate::where('currency_code', 'USD')

@@ -36,6 +36,7 @@ class PendingBilling extends Model
         'supplier_invoice_total_diff_tl',
         'actual_satis_tl',
         'fee_difference_tl',
+        'applied_fee_difference_tl',
     ];
 
     protected function casts(): array
@@ -56,6 +57,7 @@ class PendingBilling extends Model
             'supplier_invoice_total_diff_tl' => 'decimal:2',
             'actual_satis_tl' => 'decimal:2',
             'fee_difference_tl' => 'decimal:2',
+            'applied_fee_difference_tl' => 'decimal:2',
         ];
     }
 
@@ -78,6 +80,20 @@ class PendingBilling extends Model
     public function scopeOnlyDeleted(Builder $query): Builder
     {
         return $query->withoutGlobalScope('not_deleted')->where('is_deleted', true);
+    }
+
+    public static function feeBalancesBySubscription(array $subscriptionIds): array
+    {
+        // A later purchase invoice calculates the difference against the full sale amount,
+        // including any prior balance already collected on that line.
+        return static::query()
+            ->where('status', self::STATUS_INVOICED)
+            ->whereIn('subscription_id', $subscriptionIds)
+            ->groupBy('subscription_id')
+            ->selectRaw('subscription_id, SUM(COALESCE(fee_difference_tl, -applied_fee_difference_tl, 0)) as total')
+            ->pluck('total', 'subscription_id')
+            ->map(fn ($total) => (float) $total)
+            ->all();
     }
 
     public function subscription(): BelongsTo

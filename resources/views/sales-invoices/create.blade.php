@@ -114,7 +114,7 @@
                                 <tr class="hover:bg-gray-50" data-subscription-id="{{ $pb->subscription_id }}">
                                     @if (!($fromSelection ?? false))
                                     <td class="px-4 py-2">
-                                        <input type="checkbox" name="pending_billing_ids[]" value="{{ $pb->id }}" class="rounded border-gray-300 text-slate-600 focus:ring-slate-500">
+                                        <input type="checkbox" name="pending_billing_ids[]" value="{{ $pb->id }}" class="rounded border-gray-300 text-slate-600 focus:ring-slate-500" @checked(collect(old('pending_billing_ids', []))->contains($pb->id))>
                                     </td>
                                     @endif
                                     <td class="px-4 py-2 text-sm">
@@ -138,7 +138,7 @@
                                             min="0"
                                             required
                                             class="line-amount-input w-32 ml-auto block rounded-md border-gray-300 text-right text-sm shadow-sm focus:border-slate-500 focus:ring-slate-500"
-                                            data-pb-id="{{ $pb->id }}"
+                                            data-suggested-amount="{{ $amount }}"
                                             data-fark-amount="{{ $showFarkCheckbox ? $accFark : 0 }}"
                                         >
                                         <p class="mt-1 text-[11px] text-gray-500 text-right leading-tight">
@@ -188,8 +188,7 @@
                 @enderror
                 <p class="mt-2 text-xs text-gray-500">
                     Tutar alanını gerekirse elle düzenleyebilirsiniz; kaydedilen tutar kesinleşen satış olur.
-                    Önceki dönemlerden kalan fark varsa, &quot;Farkı ekle&quot; ile bu satırın baz tutarının <span class="font-medium">üzerine</span> eklenir (abonelik başına yalnızca bir satırda; farkı tutara elle yazmayın).
-                    Bir satırda işaretlediğinizde aynı aboneliğin diğer satırlarında fark seçeneği kapanır.
+                    Tutarı elle düzenleyerek önceki dönem farkını aynı aboneliğin seçili satırlarına dağıtabilirsiniz. “Farkı ekle” kalan farkı seçtiğiniz satıra uygular.
                 </p>
                 <div class="mt-4 flex gap-3">
                     <x-primary-button type="submit">Seçilenleri faturalandır</x-primary-button>
@@ -205,95 +204,82 @@
                         return n.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₺';
                     }
 
-                    function updateFarkPreview(row) {
-                        if (!row) return;
-                        const input = row.querySelector('.line-amount-input');
-                        const preview = row.querySelector('[data-fark-total-preview]');
-                        const cb = row.querySelector('.add-fark-checkbox');
-                        if (!input || !preview) return;
+                    function toCents(amount) {
+                        return Math.round(Number(amount) * 100);
+                    }
 
-                        const fark = parseFloat(input.dataset.farkAmount || '0') || 0;
-                        const base = parseFloat(input.value);
-                        if (cb && cb.checked && !cb.disabled && fark !== 0 && !isNaN(base)) {
-                            preview.textContent = 'Fatura satırı: ' + formatTl(base + fark) + ' (baz + fark)';
-                            preview.classList.remove('hidden');
-                        } else {
-                            preview.textContent = '';
-                            preview.classList.add('hidden');
-                        }
+                    function orderIsSelected(row) {
+                        const choice = row.querySelector('input[name="pending_billing_ids[]"]');
+                        return choice === null || choice.checked;
                     }
 
                     function syncFarkForSubscription(subscriptionId) {
-                        const checkboxes = Array.from(
-                            form.querySelectorAll('.add-fark-checkbox[data-subscription-id="' + subscriptionId + '"]')
-                        );
-                        const selected = checkboxes.find(function (cb) { return cb.checked; }) || null;
+                        const rows = Array.from(form.querySelectorAll('tr[data-subscription-id="' + subscriptionId + '"]'));
+                        const balance = toCents(rows[0].querySelector('.line-amount-input').dataset.farkAmount);
+                        if (balance === 0) return;
 
-                        checkboxes.forEach(function (cb) {
-                            const row = cb.closest('tr');
-                            if (!row) return;
+                        const direction = Math.sign(balance);
+                        let manualShare = 0;
+                        let selected = null;
 
-                            const amountValue = row.querySelector('[data-fark-amount-value]');
-                            const amountPlaceholder = row.querySelector('[data-fark-amount-placeholder]');
-                            const checkboxWrap = row.querySelector('[data-fark-checkbox-wrap]');
-                            const takenNote = row.querySelector('[data-fark-taken-note]');
-                            const isSelectedRow = selected !== null && cb === selected;
-                            const isTakenElsewhere = selected !== null && !isSelectedRow;
+                        rows.forEach(function (row) {
+                            if (!orderIsSelected(row)) return;
 
-                            if (amountValue && amountPlaceholder) {
-                                amountValue.classList.toggle('hidden', isTakenElsewhere);
-                                amountPlaceholder.classList.toggle('hidden', !isTakenElsewhere);
+                            const input = row.querySelector('.line-amount-input');
+                            if (input.value !== '' && input.dataset.suggestedAmount !== '') {
+                                const difference = toCents(input.value) - toCents(input.dataset.suggestedAmount);
+                                manualShare += Math.max(0, direction * difference);
                             }
-                            if (checkboxWrap) {
-                                checkboxWrap.classList.toggle('hidden', isTakenElsewhere);
-                            }
-                            if (takenNote) {
-                                takenNote.classList.toggle('hidden', !isTakenElsewhere);
-                            }
+                            const checkbox = row.querySelector('.add-fark-checkbox');
+                            if (selected === null && checkbox.checked) selected = checkbox;
+                        });
 
-                            if (isTakenElsewhere) {
-                                cb.checked = false;
-                                cb.disabled = true;
-                            } else {
-                                cb.disabled = false;
-                            }
+                        const remaining = direction * Math.max(0, Math.abs(balance) - manualShare);
+                        rows.forEach(function (row) {
+                            const checkbox = row.querySelector('.add-fark-checkbox');
+                            const input = row.querySelector('.line-amount-input');
+                            const preview = row.querySelector('[data-fark-total-preview]');
+                            const amount = row.querySelector('[data-fark-amount-value]');
+                            const takenElsewhere = remaining !== 0 && selected !== null && checkbox !== selected;
 
-                            updateFarkPreview(row);
+                            amount.textContent = formatTl(remaining / 100);
+                            amount.classList.toggle('hidden', takenElsewhere);
+                            row.querySelector('[data-fark-amount-placeholder]').classList.toggle('hidden', !takenElsewhere);
+                            row.querySelector('[data-fark-checkbox-wrap]').classList.toggle('hidden', takenElsewhere || remaining === 0);
+                            row.querySelector('[data-fark-taken-note]').classList.toggle('hidden', !takenElsewhere);
+                            checkbox.disabled = !orderIsSelected(row) || remaining === 0 || takenElsewhere;
+
+                            const showPreview = checkbox === selected && !checkbox.disabled && input.value !== '';
+                            preview.classList.toggle('hidden', !showPreview);
+                            if (showPreview) {
+                                const base = toCents(input.value);
+                                preview.textContent = 'Fatura satırı: ' + formatTl((base + Math.max(-base, remaining)) / 100);
+                            }
                         });
                     }
 
-                    form.querySelectorAll('.add-fark-checkbox').forEach(function (cb) {
-                        cb.addEventListener('change', function () {
-                            const subscriptionId = this.dataset.subscriptionId;
-                            if (!subscriptionId) return;
+                    const rows = Array.from(form.querySelectorAll('tr[data-subscription-id]'));
+                    const subscriptions = new Set(rows.map(row => row.dataset.subscriptionId));
 
-                            if (this.checked) {
-                                form.querySelectorAll(
-                                    '.add-fark-checkbox[data-subscription-id="' + subscriptionId + '"]'
-                                ).forEach(function (other) {
-                                    if (other !== cb) other.checked = false;
-                                });
-                            }
-
-                            syncFarkForSubscription(subscriptionId);
-                        });
+                    form.addEventListener('input', function (event) {
+                        if (event.target.matches('.line-amount-input')) {
+                            syncFarkForSubscription(event.target.closest('tr').dataset.subscriptionId);
+                        }
                     });
 
-                    form.querySelectorAll('.line-amount-input').forEach(function (input) {
-                        input.addEventListener('input', function () {
-                            updateFarkPreview(this.closest('tr'));
-                        });
+                    form.addEventListener('change', function (event) {
+                        if (!event.target.matches('.add-fark-checkbox, input[type="checkbox"][name="pending_billing_ids[]"]')) return;
+
+                        const subscriptionId = event.target.closest('tr').dataset.subscriptionId;
+                        if (event.target.matches('.add-fark-checkbox:checked')) {
+                            form.querySelectorAll('.add-fark-checkbox[data-subscription-id="' + subscriptionId + '"]').forEach(function (checkbox) {
+                                if (checkbox !== event.target) checkbox.checked = false;
+                            });
+                        }
+                        syncFarkForSubscription(subscriptionId);
                     });
 
-                    // Sayfa yükünde (geri gelme vb.) mevcut işaretlere göre senkronize et
-                    const seen = {};
-                    form.querySelectorAll('.add-fark-checkbox').forEach(function (cb) {
-                        const id = cb.dataset.subscriptionId;
-                        if (!id || seen[id]) return;
-                        seen[id] = true;
-                        syncFarkForSubscription(id);
-                    });
-                    form.querySelectorAll('tr[data-subscription-id]').forEach(updateFarkPreview);
+                    subscriptions.forEach(syncFarkForSubscription);
 
                     form.addEventListener('submit', function (e) {
                         const mixed = form.getAttribute('data-mixed-periods');

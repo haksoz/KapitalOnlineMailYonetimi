@@ -303,22 +303,9 @@ class SalesInvoiceController extends Controller
                 ->get();
         }
 
-        $accumulatedFarkBySubscription = [];
-        if ($pendingBillings->isNotEmpty()) {
-            $subscriptionIds = $pendingBillings->pluck('subscription_id')->unique()->filter()->values()->all();
-            if ($subscriptionIds !== []) {
-                $totals = PendingBilling::query()
-                    ->where('status', PendingBilling::STATUS_INVOICED)
-                    ->whereNotNull('fee_difference_tl')
-                    ->whereIn('subscription_id', $subscriptionIds)
-                    ->selectRaw('subscription_id, SUM(fee_difference_tl) as total')
-                    ->groupBy('subscription_id')
-                    ->get();
-                foreach ($totals as $row) {
-                    $accumulatedFarkBySubscription[$row->subscription_id] = (float) $row->total;
-                }
-            }
-        }
+        $accumulatedFarkBySubscription = PendingBilling::feeBalancesBySubscription(
+            $pendingBillings->pluck('subscription_id')->unique()->values()->all()
+        );
 
         $usdEfektifSelling = $this->getUsdEfektifSelling();
         $saleAmounts = $pendingBillings->mapWithKeys(fn (PendingBilling $billing) => [
@@ -385,14 +372,31 @@ class SalesInvoiceController extends Controller
             $ids
         ));
 
+        return DB::transaction(fn () => $this->invoiceOrders(
+            $customerCariId, $ids, $lineAmountsById, $addFarkIds, $pendingBillingService
+        ));
+    }
+
+    private function invoiceOrders(
+        int $customerCariId,
+        array $ids,
+        array $lineAmountsById,
+        array $addFarkIds,
+        PendingBillingService $pendingBillingService
+    ): RedirectResponse {
+        Cari::query()->lockForUpdate()->findOrFail($customerCariId);
+
         $pendingBillings = PendingBilling::query()
             ->with(['subscription.quantityChanges', 'subscription.quantityHistories'])
             ->whereIn('id', $ids)
             ->where('status', PendingBilling::STATUS_PENDING)
             ->whereHas('subscription', fn ($q) => $q->where('customer_cari_id', $customerCariId))
+            ->orderBy('period_start')
+            ->orderBy('id')
+            ->lockForUpdate()
             ->get();
 
-        if ($pendingBillings->isEmpty()) {
+        if ($pendingBillings->count() !== count($ids)) {
             return redirect()
                 ->route('sales-invoices.create', ['customer_cari_id' => $customerCariId])
                 ->with('error', 'Seçilen kayıtlar bulunamadı veya müşteri uyuşmuyor.');
@@ -411,22 +415,29 @@ class SalesInvoiceController extends Controller
                 ->with('error', 'Farklı carilere ait siparişler aynı faturaya geçirilemez.');
         }
 
-        $subscriptionIds = $pendingBillings->pluck('subscription_id')->unique()->filter()->values()->all();
-        $accumulatedFarkBySubscription = [];
-        if ($subscriptionIds !== []) {
-            $totals = PendingBilling::query()
-                ->where('status', PendingBilling::STATUS_INVOICED)
-                ->whereNotNull('fee_difference_tl')
-                ->whereIn('subscription_id', $subscriptionIds)
-                ->selectRaw('subscription_id, SUM(fee_difference_tl) as total')
-                ->groupBy('subscription_id')
-                ->get();
-            foreach ($totals as $row) {
-                $accumulatedFarkBySubscription[$row->subscription_id] = (float) $row->total;
-            }
-        }
-
+        $remainingFees = array_map(
+            fn ($total) => (int) round($total * 100),
+            PendingBilling::feeBalancesBySubscription($pendingBillings->pluck('subscription_id')->unique()->values()->all())
+        );
         $usdRate = $this->getUsdEfektifSelling();
+        $appliedFees = [];
+
+        // Allocate manual adjustments first so the checkbox can only apply the remainder.
+        foreach ($pendingBillings as $pb) {
+            $subscriptionId = $pb->subscription_id;
+            $balance = $remainingFees[$subscriptionId] ?? 0;
+            $suggested = $pendingBillingService->saleAmountForOrder($pb, $usdRate);
+            if ($balance === 0 || $suggested === null) {
+                continue;
+            }
+
+            $direction = $balance <=> 0;
+            $entered = (int) round($lineAmountsById[$pb->id] * 100);
+            $difference = $entered - (int) round($suggested * 100);
+            $applied = $direction * min(abs($balance), max(0, $direction * $difference));
+            $appliedFees[$pb->id] = $applied;
+            $remainingFees[$subscriptionId] -= $applied;
+        }
 
         // Faturalama anında beklenen alış/satış tutarlarını snapshot olarak kaydet.
         // Böylece kur güncellense bile, faturalanan kayıtların beklenen değerleri değişmez.
@@ -437,30 +448,24 @@ class SalesInvoiceController extends Controller
             }
         }
 
-        $farkAddedForSubscription = [];
         $resolvedLineAmounts = [];
         $total = 0;
         foreach ($pendingBillings as $pb) {
-            $base = $lineAmountsById[(int) $pb->id] ?? null;
-            if ($base === null) {
-                return redirect()
-                    ->back()
-                    ->withInput()
-                    ->withErrors(['line_amounts' => 'Seçilen her sipariş için tutar girilmelidir.']);
+            $base = (int) round($lineAmountsById[$pb->id] * 100);
+            $automaticFee = 0;
+            if (in_array((int) $pb->id, $addFarkIds, true)) {
+                $automaticFee = $remainingFees[$pb->subscription_id] ?? 0;
+                $automaticFee = max(-$base, $automaticFee);
+                $appliedFees[$pb->id] = ($appliedFees[$pb->id] ?? 0) + $automaticFee;
+                $remainingFees[$pb->subscription_id] = 0;
             }
-            $farkToAdd = 0;
-            if (in_array((int) $pb->id, $addFarkIds, true) && ! isset($farkAddedForSubscription[$pb->subscription_id])) {
-                $farkToAdd = $accumulatedFarkBySubscription[$pb->subscription_id] ?? 0;
-                $farkAddedForSubscription[$pb->subscription_id] = true;
-            }
-            $lineAmount = $base + $farkToAdd;
-            $resolvedLineAmounts[$pb->id] = $lineAmount;
-            $total += $lineAmount;
+            $resolvedLineAmounts[$pb->id] = ($base + $automaticFee) / 100;
+            $total += $base + $automaticFee;
         }
 
         $salesInvoice = SalesInvoice::create([
             'customer_cari_id' => $customerCariId,
-            'total_amount_tl' => $total,
+            'total_amount_tl' => $total / 100,
             'order_number' => SalesInvoice::getNextFaturaTakipNo(),
         ]);
 
@@ -476,6 +481,7 @@ class SalesInvoiceController extends Controller
                 'status' => PendingBilling::STATUS_INVOICED,
                 'period_quantity' => $pb->quantityForPeriod(),
                 'actual_satis_tl' => $lineAmount,
+                'applied_fee_difference_tl' => ($appliedFees[$pb->id] ?? 0) / 100,
             ]);
         }
 
@@ -488,6 +494,8 @@ class SalesInvoiceController extends Controller
     {
         $revertedCount = 0;
         $reverted = DB::transaction(function () use ($sales_invoice, &$revertedCount): bool {
+            Cari::query()->lockForUpdate()->findOrFail($sales_invoice->customer_cari_id);
+
             $lines = $sales_invoice->lines()
                 ->select(['id', 'pending_billing_id'])
                 ->lockForUpdate()
@@ -514,6 +522,7 @@ class SalesInvoiceController extends Controller
                     'status' => PendingBilling::STATUS_PENDING,
                     'actual_satis_tl' => null,
                     'fee_difference_tl' => null,
+                    'applied_fee_difference_tl' => null,
                 ]);
 
             $sales_invoice->lines()->delete();
