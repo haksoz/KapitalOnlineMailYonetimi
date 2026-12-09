@@ -16,7 +16,7 @@
         </x-slot>
     </x-page-toolbar>
 
-    <div class="bg-white rounded-xl shadow-sm p-6 max-w-3xl">
+    <div class="bg-white rounded-xl shadow-sm p-6 max-w-5xl">
         @if (!($fromSelection ?? false))
             <form action="{{ route('sales-invoices.create') }}" method="GET" class="mb-6">
                 <div class="flex flex-wrap items-end gap-3">
@@ -49,33 +49,7 @@
         @endif
 
         @if ($pendingBillings->isNotEmpty())
-            @php
-                $selectedPeriods = $pendingBillings
-                    ->pluck('period_start')
-                    ->filter()
-                    ->map(fn ($d) => $d->format('Y-m'))
-                    ->unique()
-                    ->sort()
-                    ->values();
-                $hasMixedPeriods = $selectedPeriods->count() > 1;
-                $selectedPeriodsLabel = $selectedPeriods
-                    ->map(function ($ym) {
-                        try {
-                            return \Carbon\Carbon::createFromFormat('Y-m', $ym)->locale('tr')->translatedFormat('F Y');
-                        } catch (\Throwable) {
-                            return $ym;
-                        }
-                    })
-                    ->implode(', ');
-            @endphp
-            @if ($hasMixedPeriods)
-                <div class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
-                    Seçilen siparişler farklı aylara ait:
-                    <span class="font-medium">{{ $selectedPeriodsLabel }}</span>.
-                    Aynı faturada birleştirmeden önce dönemleri kontrol edin.
-                </div>
-            @endif
-            <form action="{{ route('sales-invoices.store') }}" method="POST" id="sales-invoice-create-form" @if ($hasMixedPeriods) data-mixed-periods="{{ $selectedPeriodsLabel }}" @endif>
+            <form action="{{ route('sales-invoices.store') }}" method="POST" id="sales-invoice-create-form">
                 @csrf
                 <input type="hidden" name="customer_cari_id" value="{{ $customerCariId }}">
                 @if ($fromSelection ?? false)
@@ -83,13 +57,6 @@
                         <input type="hidden" name="pending_billing_ids[]" value="{{ $pb->id }}">
                     @endforeach
                 @endif
-                <p class="text-sm text-gray-600 mb-3">
-                    @if ($fromSelection ?? false)
-                        Seçtiğiniz siparişler aşağıda. Önceki dönemler farkını eklemek istediğiniz satırı işaretleyip fatura oluşturabilirsiniz.
-                    @else
-                        Faturalandırmak istediğiniz kayıtları işaretleyin. Toplu göndermek için birden fazla seçebilirsiniz.
-                    @endif
-                </p>
                 <div class="overflow-x-auto border border-gray-200 rounded-lg">
                     <table class="min-w-full divide-y divide-gray-200">
                         <thead class="bg-gray-50">
@@ -97,9 +64,11 @@
                                 @if (!($fromSelection ?? false))
                                 <th scope="col" class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Seç</th>
                                 @endif
-                                <th scope="col" class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Sözleşme / Ürün</th>
+                                <th scope="col" class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Açıklama</th>
                                 <th scope="col" class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Dönem</th>
-                                <th scope="col" class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">Tutar (TL)</th>
+                                <th scope="col" class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">Adet</th>
+                                <th scope="col" class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">KDV hariç birim</th>
+                                <th scope="col" class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">KDV hariç toplam</th>
                                 <th scope="col" class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">Önceki dönemler farkı</th>
                                 <th scope="col" class="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase">Farkı ekle</th>
                             </tr>
@@ -108,6 +77,8 @@
                             @foreach ($pendingBillings as $pb)
                                 @php
                                     $amount = $saleAmounts[$pb->id];
+                                    $quantity = $pb->quantityForPeriod();
+                                    $vatRate = (float) ($pb->subscription->vat_rate ?? 20);
                                     $accFark = $accumulatedFarkBySubscription[$pb->subscription_id ?? 0] ?? 0;
                                     $showFarkCheckbox = $accFark != 0;
                                 @endphp
@@ -126,6 +97,8 @@
                                     <td class="px-4 py-2 text-sm text-gray-600">
                                         {{ $pb->period_start?->locale('tr')->translatedFormat('F Y') }}
                                     </td>
+                                    <td class="px-4 py-2 text-sm text-right tabular-nums">{{ $quantity }}</td>
+                                    <td class="min-w-[8rem] px-4 py-2 text-sm text-right whitespace-nowrap tabular-nums" data-net-unit>—</td>
                                     <td class="px-4 py-2 text-sm text-right">
                                         @php
                                             $defaultAmount = old('line_amounts.'.$pb->id, $amount !== null ? number_format($amount, 2, '.', '') : '');
@@ -140,11 +113,15 @@
                                             class="line-amount-input w-32 ml-auto block rounded-md border-gray-300 text-right text-sm shadow-sm focus:border-slate-500 focus:ring-slate-500"
                                             data-suggested-amount="{{ $amount }}"
                                             data-fark-amount="{{ $showFarkCheckbox ? $accFark : 0 }}"
+                                            data-quantity="{{ $quantity }}"
+                                            data-vat-rate="{{ $vatRate }}"
                                         >
-                                        <p class="mt-1 text-[11px] text-gray-500 text-right leading-tight">
-                                            Gerekirse düzenleyin; kesinleşen satış olur.
+                                        <p class="mt-1 w-44 ml-auto truncate text-xs text-gray-600 tabular-nums invisible" data-net-with-fark-wrap aria-hidden="true">
+                                            Fark dahil net <span class="font-medium" data-net-with-fark></span>
                                         </p>
-                                        <p class="mt-0.5 text-[11px] text-amber-700 text-right leading-tight hidden" data-fark-total-preview></p>
+                                        <p class="mt-1 w-44 ml-auto truncate text-xs text-gray-600 tabular-nums">
+                                            KDV dahil <span class="font-medium" data-gross-total>—</span>
+                                        </p>
                                     </td>
                                     <td class="px-4 py-2 text-sm text-right" data-fark-amount-cell>
                                         @if ($accFark != 0)
@@ -156,18 +133,20 @@
                                     </td>
                                     <td class="px-4 py-2 text-center" data-fark-action-cell>
                                         @if ($showFarkCheckbox)
-                                            <label class="inline-flex items-center gap-1" data-fark-checkbox-wrap>
-                                                <input
-                                                    type="checkbox"
-                                                    name="add_fark[]"
-                                                    value="{{ $pb->id }}"
-                                                    class="add-fark-checkbox rounded border-gray-300 text-slate-600 focus:ring-slate-500"
-                                                    data-subscription-id="{{ $pb->subscription_id }}"
-                                                    @checked(collect(old('add_fark', []))->contains($pb->id))
-                                                >
-                                                <span class="text-xs text-gray-600">Bu satıra ekle</span>
-                                            </label>
-                                            <span class="text-gray-400 text-xs hidden" data-fark-taken-note>Başka satıra eklendi</span>
+                                            <div class="grid min-w-[8rem] place-items-center">
+                                                <label class="col-start-1 row-start-1 inline-flex items-center gap-1" data-fark-checkbox-wrap>
+                                                    <input
+                                                        type="checkbox"
+                                                        name="add_fark[]"
+                                                        value="{{ $pb->id }}"
+                                                        class="add-fark-checkbox rounded border-gray-300 text-slate-600 focus:ring-slate-500"
+                                                        data-subscription-id="{{ $pb->subscription_id }}"
+                                                        @checked(collect(old('add_fark', []))->contains($pb->id))
+                                                    >
+                                                    <span class="text-xs text-gray-600">Bu satıra ekle</span>
+                                                </label>
+                                                <span class="col-start-1 row-start-1 text-gray-400 text-xs invisible" data-fark-taken-note>Başka satıra eklendi</span>
+                                            </div>
                                         @else
                                             <span class="text-gray-400 text-xs">—</span>
                                         @endif
@@ -186,10 +165,6 @@
                 @error('line_amounts.*')
                     <p class="mt-2 text-sm text-red-600">{{ $message }}</p>
                 @enderror
-                <p class="mt-2 text-xs text-gray-500">
-                    Tutar alanını gerekirse elle düzenleyebilirsiniz; kaydedilen tutar kesinleşen satış olur.
-                    Tutarı elle düzenleyerek önceki dönem farkını aynı aboneliğin seçili satırlarına dağıtabilirsiniz. “Farkı ekle” kalan farkı seçtiğiniz satıra uygular.
-                </p>
                 <div class="mt-4 flex gap-3">
                     <x-primary-button type="submit">Seçilenleri faturalandır</x-primary-button>
                     <a href="{{ route('sales-invoices.index') }}" class="inline-flex items-center px-4 py-2 bg-white border border-gray-300 rounded-md font-semibold text-xs text-gray-700 uppercase tracking-widest shadow-sm hover:bg-gray-50">İptal</a>
@@ -213,10 +188,31 @@
                         return choice === null || choice.checked;
                     }
 
+                    function updateLinePrices(row, farkInCents = 0) {
+                        const input = row.querySelector('.line-amount-input');
+                        const quantity = Number(input.dataset.quantity);
+                        const net = Math.max(0, toCents(input.value) + farkInCents);
+                        const gross = net + Math.round(net * Number(input.dataset.vatRate) / 100);
+                        const hasAmount = input.value !== '' && Number(input.value) >= 0;
+
+                        row.querySelector('[data-net-unit]').textContent = hasAmount && quantity > 0
+                            ? formatTl(net / quantity / 100)
+                            : '—';
+                        const netPreview = row.querySelector('[data-net-with-fark-wrap]');
+                        const hideNetPreview = !hasAmount || farkInCents === 0;
+                        netPreview.classList.toggle('invisible', hideNetPreview);
+                        netPreview.setAttribute('aria-hidden', String(hideNetPreview));
+                        row.querySelector('[data-net-with-fark]').textContent = formatTl(net / 100);
+                        row.querySelector('[data-gross-total]').textContent = hasAmount ? formatTl(gross / 100) : '—';
+                    }
+
                     function syncFarkForSubscription(subscriptionId) {
                         const rows = Array.from(form.querySelectorAll('tr[data-subscription-id="' + subscriptionId + '"]'));
                         const balance = toCents(rows[0].querySelector('.line-amount-input').dataset.farkAmount);
-                        if (balance === 0) return;
+                        if (balance === 0) {
+                            rows.forEach(row => updateLinePrices(row));
+                            return;
+                        }
 
                         const direction = Math.sign(balance);
                         let manualShare = 0;
@@ -237,24 +233,18 @@
                         const remaining = direction * Math.max(0, Math.abs(balance) - manualShare);
                         rows.forEach(function (row) {
                             const checkbox = row.querySelector('.add-fark-checkbox');
-                            const input = row.querySelector('.line-amount-input');
-                            const preview = row.querySelector('[data-fark-total-preview]');
                             const amount = row.querySelector('[data-fark-amount-value]');
                             const takenElsewhere = remaining !== 0 && selected !== null && checkbox !== selected;
 
                             amount.textContent = formatTl(remaining / 100);
                             amount.classList.toggle('hidden', takenElsewhere);
                             row.querySelector('[data-fark-amount-placeholder]').classList.toggle('hidden', !takenElsewhere);
-                            row.querySelector('[data-fark-checkbox-wrap]').classList.toggle('hidden', takenElsewhere || remaining === 0);
-                            row.querySelector('[data-fark-taken-note]').classList.toggle('hidden', !takenElsewhere);
+                            row.querySelector('[data-fark-checkbox-wrap]').classList.toggle('invisible', takenElsewhere || remaining === 0);
+                            row.querySelector('[data-fark-taken-note]').classList.toggle('invisible', !takenElsewhere);
                             checkbox.disabled = !orderIsSelected(row) || remaining === 0 || takenElsewhere;
 
-                            const showPreview = checkbox === selected && !checkbox.disabled && input.value !== '';
-                            preview.classList.toggle('hidden', !showPreview);
-                            if (showPreview) {
-                                const base = toCents(input.value);
-                                preview.textContent = 'Fatura satırı: ' + formatTl((base + Math.max(-base, remaining)) / 100);
-                            }
+                            const applyFark = checkbox === selected && !checkbox.disabled;
+                            updateLinePrices(row, applyFark ? remaining : 0);
                         });
                     }
 
@@ -280,39 +270,6 @@
                     });
 
                     subscriptions.forEach(syncFarkForSubscription);
-
-                    form.addEventListener('submit', function (e) {
-                        const mixed = form.getAttribute('data-mixed-periods');
-                        if (mixed) {
-                            const ok = confirm(
-                                'Seçilen siparişler farklı aylara ait (' + mixed + ').\n\n' +
-                                'Ayrı ayları aynı faturada birleştirmek istediğinize emin misiniz?'
-                            );
-                            if (!ok) {
-                                e.preventDefault();
-                                return;
-                            }
-                        }
-
-                        // Müşteri seçip listeden işaretleme yolu: seçili satırlarda da dönem karışık olabilir
-                        if (!mixed) {
-                            const checked = Array.from(form.querySelectorAll('input[name="pending_billing_ids[]"]:checked'));
-                            if (checked.length === 0) return;
-                            const periodCells = checked.map(function (cb) {
-                                const row = cb.closest('tr');
-                                const cell = row ? row.querySelector('td:nth-child(3)') : null;
-                                return cell ? cell.textContent.trim() : '';
-                            }).filter(Boolean);
-                            const unique = Array.from(new Set(periodCells));
-                            if (unique.length > 1) {
-                                const ok = confirm(
-                                    'Seçilen siparişler farklı aylara ait (' + unique.join(', ') + ').\n\n' +
-                                    'Ayrı ayları aynı faturada birleştirmek istediğinize emin misiniz?'
-                                );
-                                if (!ok) e.preventDefault();
-                            }
-                        }
-                    });
                 })();
             </script>
         @endif
