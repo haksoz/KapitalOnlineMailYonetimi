@@ -101,7 +101,8 @@
                                     <td class="min-w-[8rem] px-4 py-2 text-sm text-right whitespace-nowrap tabular-nums" data-net-unit>—</td>
                                     <td class="px-4 py-2 text-sm text-right">
                                         @php
-                                            $defaultAmount = old('line_amounts.'.$pb->id, $amount !== null ? number_format($amount, 2, '.', '') : '');
+                                            $suggestedAmount = $amount !== null ? number_format($amount, 2, '.', '') : '';
+                                            $defaultAmount = old('line_amounts.'.$pb->id, $suggestedAmount);
                                         @endphp
                                         <input
                                             type="number"
@@ -111,7 +112,7 @@
                                             min="0"
                                             required
                                             class="line-amount-input w-32 ml-auto block rounded-md border-gray-300 text-right text-sm shadow-sm focus:border-slate-500 focus:ring-slate-500"
-                                            data-suggested-amount="{{ $amount }}"
+                                            data-suggested-amount="{{ $suggestedAmount }}"
                                             data-fark-amount="{{ $showFarkCheckbox ? $accFark : 0 }}"
                                             data-quantity="{{ $quantity }}"
                                             data-vat-rate="{{ $vatRate }}"
@@ -126,7 +127,6 @@
                                     <td class="px-4 py-2 text-sm text-right" data-fark-amount-cell>
                                         @if ($accFark != 0)
                                             <span class="{{ $accFark > 0 ? 'text-amber-700' : 'text-slate-600' }} font-medium" data-fark-amount-value>{{ number_format($accFark, 2, ',', '.') }} ₺</span>
-                                            <span class="text-gray-400 hidden" data-fark-amount-placeholder>—</span>
                                         @else
                                             <span class="text-gray-400">—</span>
                                         @endif
@@ -237,8 +237,6 @@
                             const takenElsewhere = remaining !== 0 && selected !== null && checkbox !== selected;
 
                             amount.textContent = formatTl(remaining / 100);
-                            amount.classList.toggle('hidden', takenElsewhere);
-                            row.querySelector('[data-fark-amount-placeholder]').classList.toggle('hidden', !takenElsewhere);
                             row.querySelector('[data-fark-checkbox-wrap]').classList.toggle('invisible', takenElsewhere || remaining === 0);
                             row.querySelector('[data-fark-taken-note]').classList.toggle('invisible', !takenElsewhere);
                             checkbox.disabled = !orderIsSelected(row) || remaining === 0 || takenElsewhere;
