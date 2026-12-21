@@ -114,17 +114,23 @@ final class EmailActionHandler implements ActionHandler
             return ActionResult::failed('Teklif bulunamadı.');
         }
 
+        $versionId = $job->context['quote_version_id'] ?? null;
+        $version = $versionId ? $quote->versions()->find($versionId) : null;
+        if ($versionId && ! $version) {
+            return ActionResult::failed('Teklif sürümü bulunamadı.');
+        }
+        $document = $version?->document() ?? $quote;
+
         $pdf = null;
         try {
-            $quote->loadMissing(['customerCari', 'items.options']);
-            $pdf = $this->pdfs->write($quote);
-            $replacements = $this->replacements($job);
+            $pdf = $this->pdfs->write($document);
+            $replacements = QuotePlaceholders::forQuote($document);
             NotificationMail::send(
                 $recipients,
                 $template->renderSubject($replacements),
                 $template->renderBody($replacements),
                 MailSetting::notificationBcc(),
-                QuotePlaceholders::deliveredHtml((string) $template->body, $quote),
+                QuotePlaceholders::deliveredHtml((string) $template->body, $document),
                 [['path' => $pdf['path'], 'name' => $pdf['filename']]],
             );
         } catch (\Throwable $e) {
@@ -135,8 +141,10 @@ final class EmailActionHandler implements ActionHandler
             }
         }
 
-        foreach ($quote->workTasks()->get() as $task) {
-            $task->recordQuoteDelivery($quote);
+        if (! $version || (! $quote->isDraft() && (int) $quote->versions()->max('id') === $version->id)) {
+            foreach ($quote->workTasks()->get() as $task) {
+                $task->recordQuoteDelivery($quote);
+            }
         }
 
         return ActionResult::success(implode(', ', $recipients));

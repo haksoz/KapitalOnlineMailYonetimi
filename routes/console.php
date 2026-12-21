@@ -9,6 +9,7 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('work-tasks:detect-renewals')->dailyAt('00:01')->timezone('Europe/Istanbul')->withoutOverlapping()->appendOutputTo(storage_path('logs/work-tasks.log'));
+Schedule::command('quotes:expire')->everyFiveMinutes()->withoutOverlapping();
 Schedule::command('subscriptions:process-renewals')->dailyAt('00:10')->timezone('Europe/Istanbul')->withoutOverlapping()->sendOutputTo(storage_path('logs/subscriptions-process-renewals.log'))->emailOutputOnFailure('haksoz@kapital-online.net');
 // Sipariş dönemi kontrol edilmeden önce 00:10 yenilemesi bitiş tarihini ilerletmeli.
 Schedule::command('pending-billings:enqueue')->dailyAt('00:20')->timezone('Europe/Istanbul')->withoutOverlapping()->sendOutputTo(storage_path('logs/pending-billings-enqueue.log'))->emailOutputOnFailure('haksoz@kapital-online.net');

@@ -57,7 +57,11 @@
                 @if ($quote->sourceQuote)
                     <div>
                         <dt class="text-gray-500">Kaynak teklif</dt>
-                        <dd><a href="{{ route('quotes.show', $quote->sourceQuote) }}" class="font-medium text-blue-600 hover:underline">{{ $quote->sourceQuote->quote_number }}</a></dd>
+                        @if ($quote->sourceQuoteVersion)
+                            <dd><a href="{{ route('quotes.versions.show', [$quote->sourceQuote, $quote->sourceQuoteVersion]) }}" class="font-medium text-blue-600 hover:underline">{{ $quote->sourceQuoteVersion->documentNumber() }}</a></dd>
+                        @else
+                            <dd><a href="{{ route('quotes.show', $quote->sourceQuote) }}" class="font-medium text-blue-600 hover:underline">{{ $quote->sourceQuote->quote_number }}</a></dd>
+                        @endif
                     </div>
                 @endif
                 @if ($quote->derivedQuote)
@@ -86,6 +90,9 @@
         <div class="bg-white rounded-xl shadow-sm p-5 space-y-2">
             <p class="text-xs font-semibold text-gray-500 uppercase tracking-wider">İşlemler</p>
             @include('quotes._subscription-action')
+            @if ($quote->canStartRevision())
+                <a href="{{ route('quotes.revision', $quote) }}" class="inline-flex min-h-10 w-full items-center justify-center rounded-lg border border-blue-300 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-100">Yeni revizyon başlat</a>
+            @endif
             @if ($quote->canSendEmail())
                 @php
                     $recipientEmails = $quote->customerCari?->notificationEmails() ?? [];
@@ -136,12 +143,11 @@
             @if (in_array($quote->status, ['sent', 'partially_approved']) && $quote->items->contains('response_status', 'pending'))
                 @if ($quote->isOptional())<p class="pt-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Müşteri yanıtı</p><p class="text-xs text-gray-600">Olumlu yanıtta kesin teklife dönüştürün.</p>@endif
                 <form method="POST" action="{{ route('quotes.reject', $quote) }}">@csrf<button class="w-full min-h-10 rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm font-semibold text-red-800 transition hover:bg-red-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700" type="submit">{{ $quote->isFirm() && $quote->items->count() > 1 ? 'Bekleyen tüm kalemleri reddet' : 'Reddedildi olarak işaretle' }}</button></form>
-                @if ($quote->status === 'sent')<form method="POST" action="{{ route('quotes.expire', $quote) }}">@csrf<button class="w-full min-h-10 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900 transition hover:bg-amber-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700" type="submit">Süresi doldu</button></form>@endif
             @endif
             @if (in_array($quote->status, [\App\Models\Quote::STATUS_DRAFT, \App\Models\Quote::STATUS_SENT, \App\Models\Quote::STATUS_APPROVED], true))
                 <form method="POST" action="{{ route('quotes.cancel', $quote) }}">@csrf<button class="w-full min-h-10 rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-800 transition hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700" type="submit">İptal et</button></form>
             @endif
-            @if ($quote->isDraft())
+            @if ($quote->isDraft() && ! $quote->sent_at && $versions->isEmpty())
                 <form method="POST" action="{{ route('quotes.destroy', $quote) }}" onsubmit="return confirm('Taslak teklif silinsin mi?')">
                     @csrf
                     @method('DELETE')
@@ -150,6 +156,26 @@
             @endif
         </div>
     </div>
+
+    @if ($versions->isNotEmpty())
+        <section class="mb-4 rounded-xl bg-white p-5 shadow-sm">
+            <h2 class="text-sm font-semibold text-gray-900">Sürüm geçmişi</h2>
+            <ul class="mt-2 divide-y divide-gray-100">
+                @foreach ($versions as $version)
+                    <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                        <div>
+                            <p class="font-medium text-gray-900">{{ $version->documentNumber() }} · {{ $version->recipients ? 'Gönderim denemesi' : 'Kaydedilen belge' }}</p>
+                            <p class="text-xs text-gray-600">{{ $version->created_at->timezone('Europe/Istanbul')->format('d.m.Y H:i') }} @if ($version->creator) · {{ $version->creator->name }} @endif</p>
+                            @if ($version->recipients)
+                                <p class="break-all text-xs text-gray-600">{{ implode(', ', $version->recipients) }}</p>
+                            @endif
+                        </div>
+                        <a class="rounded-md border border-gray-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-gray-50" href="{{ route('quotes.versions.show', [$quote, $version]) }}">Sürümü aç</a>
+                    </li>
+                @endforeach
+            </ul>
+        </section>
+    @endif
 
     <div class="bg-white rounded-xl shadow-sm overflow-hidden">
         <div class="overflow-x-auto">

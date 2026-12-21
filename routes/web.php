@@ -53,13 +53,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::resource('products', ProductController::class);
     Route::get('quotes/{quote}/customer', [QuoteController::class, 'customer'])->name('quotes.customer');
     Route::get('quotes/{quote}/customer/pdf', [QuoteController::class, 'customerPdf'])->name('quotes.customer.pdf');
+    Route::get('quotes/{quote}/versions/{version}', [QuoteController::class, 'version'])->scopeBindings()->name('quotes.versions.show');
+    Route::get('quotes/{quote}/versions/{version}/pdf', [QuoteController::class, 'versionPdf'])->scopeBindings()->name('quotes.versions.pdf');
+    Route::get('quotes/{quote}/revision', [QuoteController::class, 'revisionForm'])->name('quotes.revision');
     Route::get('quotes/{quote}/convert', [QuoteController::class, 'convertForm'])->name('quotes.convert');
     Route::post('quotes/{quote}/convert', [QuoteController::class, 'convertStore'])->name('quotes.convert.store');
     Route::post('quotes/{quote}/send', [QuoteController::class, 'send'])->name('quotes.send');
     Route::post('quotes/{quote}/approve', [QuoteController::class, 'approve'])->name('quotes.approve');
     Route::post('quotes/{quote}/items/{item}/response', [QuoteController::class, 'respondItem'])->name('quotes.items.response');
     Route::post('quotes/{quote}/reject', [QuoteController::class, 'reject'])->name('quotes.reject');
-    Route::post('quotes/{quote}/expire', [QuoteController::class, 'expire'])->name('quotes.expire');
     Route::post('quotes/{quote}/cancel', [QuoteController::class, 'cancel'])->name('quotes.cancel');
     Route::resource('quotes', QuoteController::class);
     Route::get('products/api/data', [ProductController::class, 'api'])->name('products.api');

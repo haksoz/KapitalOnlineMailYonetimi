@@ -135,7 +135,7 @@ final class DomainEvents
     /**
      * @param  list<string>  $recipients
      */
-    public function quoteSent(Quote $quote, array $recipients): string
+    public function quoteSent(Quote $quote, array $recipients, int $versionId): string
     {
         $quote->loadMissing(['customerCari', 'items.options']);
         $fingerprint = 'sent:'.Str::uuid();
@@ -145,7 +145,7 @@ final class DomainEvents
                 type: QuotePlaceholders::eventFor($quote),
                 subject: $quote,
                 cariId: $quote->customer_cari_id,
-                context: QuotePlaceholders::context($quote, $recipients),
+                context: QuotePlaceholders::context($quote, $recipients) + ['quote_version_id' => $versionId],
                 fingerprint: $fingerprint,
                 occurredAt: now()->timezone(Automation::TIMEZONE),
             ));

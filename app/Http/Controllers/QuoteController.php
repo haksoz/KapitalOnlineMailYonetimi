@@ -7,6 +7,7 @@ use App\Models\Cari;
 use App\Models\Product;
 use App\Models\Quote;
 use App\Models\QuoteItem;
+use App\Models\QuoteVersion;
 use App\Models\Subscription;
 use App\Models\WorkTask;
 use App\Services\QuoteMath;
@@ -112,12 +113,15 @@ class QuoteController extends Controller
             'workTasks', 'items.workTask',
             'items.product:id,name',
             'sourceQuote:id,quote_number,type',
+            'sourceQuoteVersion:id,quote_id,snapshot',
             'derivedQuote:id,quote_number,type,status',
             'creator:id,name',
             'approver:id,name',
         ]);
 
-        return view('quotes.show', compact('quote'));
+        $versions = $quote->versions()->with('creator:id,name')->latest('number')->get(['id', 'quote_id', 'number', 'snapshot', 'created_by', 'recipients', 'created_at']);
+
+        return view('quotes.show', compact('quote', 'versions'));
     }
 
     public function edit(Quote $quote): View|RedirectResponse
@@ -133,20 +137,21 @@ class QuoteController extends Controller
 
     public function update(Request $request, Quote $quote): RedirectResponse
     {
-        if (! $quote->canRevise()) {
+        $revision = $request->boolean('revision');
+        if (! ($revision ? $quote->canStartRevision() : $quote->canRevise())) {
             return redirect()->route('quotes.show', $quote)->with('error', 'Yalnızca taslak veya reddedilen teklif düzenlenebilir.');
         }
 
         $data = $this->validated($request, $quote->type);
-        $this->quotes->update($quote, $data);
+        $this->quotes->update($quote, $data, $revision);
 
-        return redirect()->route('quotes.show', $quote)->with('success', 'Teklif güncellendi.');
+        return redirect()->route('quotes.show', $quote)->with('success', $revision ? 'Revizyon taslağı kaydedildi.' : 'Teklif güncellendi.');
     }
 
     public function destroy(Quote $quote): RedirectResponse
     {
-        if (! $quote->isDraft()) {
-            return redirect()->route('quotes.show', $quote)->with('error', 'Yalnızca taslak teklif silinebilir.');
+        if (! $quote->isDraft() || $quote->sent_at || $quote->versions()->exists()) {
+            return redirect()->route('quotes.show', $quote)->with('error', 'Yalnızca gönderim geçmişi olmayan taslak teklif silinebilir.');
         }
 
         if ($quote->derivedQuote()->exists()) {
@@ -175,9 +180,35 @@ class QuoteController extends Controller
         return view('quotes.customer', compact('quote'));
     }
 
+    public function version(Quote $quote, QuoteVersion $version): View
+    {
+        return view('quotes.customer', ['quote' => $version->document(), 'version' => $version]);
+    }
+
+    public function versionPdf(Quote $quote, QuoteVersion $version): Response|RedirectResponse
+    {
+        return $this->downloadPdf($version->document(), $version);
+    }
+
+    public function revisionForm(Quote $quote): View|RedirectResponse
+    {
+        if (! $quote->canStartRevision()) {
+            return redirect()->route('quotes.show', $quote)->with('error', 'Bu teklif için revizyon açılamaz.');
+        }
+
+        $quote->load('items.options');
+
+        return view('quotes.edit', $this->formViewData($quote->type, $this->oldItems(request()), $quote) + ['revision' => true]);
+    }
+
     public function customerPdf(Quote $quote): Response|RedirectResponse
     {
-        $quote->load(['customerCari', 'items.options']);
+        return $this->downloadPdf($quote);
+    }
+
+    private function downloadPdf(Quote $quote, ?QuoteVersion $version = null): Response|RedirectResponse
+    {
+        $quote->loadMissing(['customerCari', 'items.options']);
 
         try {
             $file = $this->pdfs->write($quote);
@@ -190,7 +221,7 @@ class QuoteController extends Controller
             report($exception);
 
             return redirect()
-                ->route('quotes.customer', $quote)
+                ->route($version ? 'quotes.versions.show' : 'quotes.customer', $version ? [$quote, $version] : $quote)
                 ->with('error', 'PDF oluşturulamadı. Gotenberg servisine ulaşılamadı.');
         }
     }
@@ -243,15 +274,19 @@ class QuoteController extends Controller
         ]);
         $recipients = collect($data['recipients'])->unique(fn ($email) => strtolower($email))->values()->all();
 
-        if (! $quote->canSendEmail()) {
-            return back()->withErrors(['status' => 'Bu teklif e-posta ile gönderilemez.']);
-        }
+        [$version, $resend] = DB::transaction(function () use ($quote, $recipients, $request) {
+            $current = Quote::query()->lockForUpdate()->findOrFail($quote->id);
+            if (! $current->canSendEmail()) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['status' => 'Bu teklif e-posta ile gönderilemez.']);
+            }
+            $resend = $current->sent_at !== null;
+            if ($current->canRevise()) {
+                $this->quotes->transition($current, Quote::STATUS_SENT);
+            }
 
-        $resend = $quote->sent_at !== null;
-        if ($quote->canRevise()) {
-            $this->quotes->transition($quote, Quote::STATUS_SENT);
-        }
-        $mail = $this->events->quoteSent($quote->fresh(['customerCari', 'items.options']), $recipients);
+            return [$this->quotes->recordVersion($current, $recipients, $request->user()->id), $resend];
+        });
+        $mail = $this->events->quoteSent($version->document(), $recipients, $version->id);
         if ($mail !== 'sent') {
             foreach ($quote->workTasks()->open()->get() as $task) {
                 $task->record($quote->quote_number.' için e-posta henüz iletilmedi; müşteri bildirimi bekleniyor.', $request->user()->id);
@@ -287,13 +322,6 @@ class QuoteController extends Controller
         $this->quotes->transition($quote, Quote::STATUS_REJECTED);
 
         return redirect()->route('quotes.show', $quote)->with('success', 'Teklif reddedildi.');
-    }
-
-    public function expire(Quote $quote): RedirectResponse
-    {
-        $this->quotes->transition($quote, Quote::STATUS_EXPIRED);
-
-        return redirect()->route('quotes.show', $quote)->with('success', 'Teklifin süresi doldu olarak işaretlendi.');
     }
 
     public function cancel(Quote $quote): RedirectResponse

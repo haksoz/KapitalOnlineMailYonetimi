@@ -221,6 +221,9 @@
     }"
 >
     @csrf
+    @if ($revision ?? false)
+        <input type="hidden" name="revision" value="1">
+    @endif
     @if ($workTask ?? null)
         <input type="hidden" name="work_task_id" value="{{ $workTask->id }}">
         <div class="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm">

@@ -71,7 +71,7 @@ class QuoteManagementTest extends TestCase
         $quote = Quote::query()->first();
 
         $response->assertRedirect(route('quotes.show', $quote));
-        $this->assertSame('TKL000001', $quote->quote_number);
+        $this->assertSame('ORN-'.now('Europe/Istanbul')->format('y').'-001-BV01', $quote->quote_number);
         $this->assertNotEmpty($quote->uuid);
         $this->assertSame(Quote::TYPE_OPTIONAL, $quote->type);
         $this->assertNull($quote->vat_rate);
@@ -229,7 +229,7 @@ class QuoteManagementTest extends TestCase
         ])->assertRedirect();
 
         $quote = Quote::query()->first();
-        $this->assertSame('TKL000001', $quote->quote_number);
+        $this->assertSame('ORN-'.now('Europe/Istanbul')->format('y').'-001-KV01', $quote->quote_number);
         $summary = $quote->fresh('items')->firmSummary();
         $this->assertSame('104.00', $summary['net']);
         $this->assertSame('84.00', $summary['cost']);
@@ -366,7 +366,8 @@ class QuoteManagementTest extends TestCase
         $this->assertSame('6.0000', QuoteMath::unit($firmItem->birim_satis));
         $this->assertSame('4.2000', QuoteMath::unit($firmItem->birim_alis));
         $this->assertEquals($item->id, $firmItem->source_quote_item_id);
-        $this->assertSame('TKL000002', $firm->quote_number);
+        $this->assertSame('ORN-'.now('Europe/Istanbul')->format('y').'-001-KV01', $firm->quote_number);
+        $this->assertSame($source->quote_number, $firm->sourceQuoteVersion->documentNumber());
 
         $this->actingAs($user)
             ->from(route('quotes.show', $source))
@@ -457,6 +458,69 @@ class QuoteManagementTest extends TestCase
             ->assertRedirect(route('quotes.show', $quote))
             ->assertSessionHas('error');
         $this->assertDatabaseHas('quotes', ['id' => $quote->id]);
+    }
+
+    public function test_revising_and_resending_both_quote_types_preserves_the_previous_document(): void
+    {
+        [$user, $cari, $product] = $this->fixtures();
+        $this->actingAs($user);
+
+        foreach (['firm', 'optional'] as $type) {
+            $payload = $type === 'optional'
+                ? $this->optionalPayload($cari, $product)
+                : ['type' => 'firm', 'customer_cari_id' => $cari->id, 'vat_rate' => '20', 'items' => [
+                    ['product_id' => $product->id, 'quantity' => 2, 'taahhut_tipi' => 'annual_commitment', 'birim_satis' => '5.20'],
+                ]];
+            $this->post(route('quotes.store'), $payload)->assertSessionHasNoErrors();
+            $quote = Quote::where('type', $type)->firstOrFail();
+            $recipients = ['recipients' => ['customer@example.com']];
+            $this->post(route('quotes.send', $quote), $recipients)->assertSessionHas('success');
+            $first = $quote->versions()->sole();
+            $this->assertStringEndsWith($type === 'firm' ? '-KV01' : '-BV01', $first->documentNumber());
+
+            $this->get(route('quotes.revision', $quote))->assertOk()->assertSee('name="revision"', false);
+            $this->assertSame(Quote::STATUS_SENT, $quote->fresh()->status);
+            $this->assertSame(1, $quote->versions()->count());
+            $this->patch(route('quotes.update', $quote), ['revision' => '1'])->assertSessionHasErrors('items');
+            $this->assertSame(Quote::STATUS_SENT, $quote->fresh()->status);
+            $this->assertSame(1, $quote->versions()->count());
+            if ($type === 'optional') {
+                $payload['items'][0]['options']['annual_commitment']['birim_satis'] = '9.60';
+            } else {
+                $payload['items'][0]['birim_satis'] = '9.60';
+            }
+            $this->patch(route('quotes.update', $quote), $payload + ['revision' => '1'])->assertSessionHasNoErrors();
+            $this->assertSame(Quote::STATUS_DRAFT, $quote->fresh()->status);
+            $this->post(route('quotes.send', $quote), $recipients)->assertSessionHas('success');
+            $second = $quote->versions()->where('number', 2)->sole();
+            $this->assertStringEndsWith($type === 'firm' ? '-KV02' : '-BV02', $second->documentNumber());
+
+            $this->get(route('quotes.versions.show', [$quote, $first]))->assertOk()->assertSee('5,20 USD')->assertDontSee('9,60 USD');
+            $this->get(route('quotes.versions.show', [$quote, $second]))->assertOk()->assertSee('9,60 USD');
+            $this->assertSame([$first->id, $second->id], AutomationJob::where('subject_type', $quote->getMorphClass())
+                ->where('subject_id', $quote->id)->orderBy('id')->get()->pluck('context.quote_version_id')->all());
+
+            $this->post(route('quotes.send', $quote), $recipients)->assertSessionHas('success');
+            $third = $quote->versions()->where('number', 3)->sole();
+            $this->assertSame($second->documentNumber(), $third->documentNumber());
+
+            if ($type === 'optional') {
+                $this->post(route('quotes.convert.store', $quote), [
+                    'vat_rate' => '20',
+                    'lines' => [[
+                        'include' => '1',
+                        'quote_item_id' => $quote->items()->firstOrFail()->id,
+                        'taahhut_tipi' => 'annual_commitment',
+                        'quantity' => 2,
+                        'birim_satis' => '9.60',
+                    ]],
+                ])->assertSessionHasNoErrors();
+                $firm = $quote->derivedQuote()->sole();
+                $this->assertSame(str_replace('-BV02', '-KV01', $third->documentNumber()), $firm->quote_number);
+                $this->assertEquals($third->id, $firm->source_quote_version_id);
+                $this->get(route('quotes.show', $firm))->assertSee(route('quotes.versions.show', [$quote, $third]));
+            }
+        }
     }
 
     public function test_rejected_quote_can_be_updated_and_sent_again(): void

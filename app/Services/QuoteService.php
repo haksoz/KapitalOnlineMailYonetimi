@@ -2,13 +2,16 @@
 
 namespace App\Services;
 
+use App\Models\Cari;
 use App\Models\Product;
 use App\Models\Quote;
 use App\Models\QuoteItem;
 use App\Models\QuoteItemOption;
+use App\Models\QuoteVersion;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class QuoteService
@@ -29,7 +32,7 @@ class QuoteService
                     $task = $tasks->count() === 1 ? $tasks->first() : null;
 
                     $quote = new Quote([
-                        'quote_number' => $this->nextNumber(),
+                        'quote_number' => $this->nextNumber((int) $data['customer_cari_id'], $data['type']),
                         'customer_cari_id' => $data['customer_cari_id'],
                         'type' => $data['type'],
                         'status' => Quote::STATUS_DRAFT,
@@ -63,15 +66,13 @@ class QuoteService
     /**
      * @param  array<string, mixed>  $data
      */
-    public function update(Quote $quote, array $data): Quote
+    public function update(Quote $quote, array $data, bool $revision = false): Quote
     {
-        if (! $quote->canRevise()) {
-            throw ValidationException::withMessages([
-                'quote' => 'Yalnızca taslak veya reddedilen teklif düzenlenebilir.',
-            ]);
-        }
-
-        return DB::transaction(function () use ($quote, $data): Quote {
+        return DB::transaction(function () use ($quote, $data, $revision): Quote {
+            $quote = Quote::query()->lockForUpdate()->findOrFail($quote->id);
+            if (! ($revision ? $quote->canStartRevision() : $quote->canRevise())) {
+                throw ValidationException::withMessages(['quote' => 'Bu teklif artık düzenlenemez.']);
+            }
             $existing = $quote->items()->with('options')->get();
             $normalized = $this->normalizeItems(
                 $quote->type,
@@ -81,6 +82,22 @@ class QuoteService
             );
             $tasks = app(QuoteWorkTaskService::class)->prepare($data, $normalized, $quote);
 
+            $previousVersion = $quote->versions()->latest('number')->first();
+            if (($revision || $quote->sent_at) && ! $previousVersion) {
+                $previousVersion = $this->recordVersion($quote);
+            }
+            $numberParts = $this->numberParts($quote->quote_number);
+            if ($numberParts && $quote->customer_cari_id != $data['customer_cari_id']) {
+                if ($quote->sent_at || $quote->source_quote_id) {
+                    throw ValidationException::withMessages(['customer_cari_id' => 'Gönderim geçmişi veya kaynak teklifi bulunan teklifin müşterisi değiştirilemez.']);
+                }
+                $quote->quote_number = $this->nextNumber((int) $data['customer_cari_id'], $quote->type);
+            } elseif ($numberParts && $quote->quote_number === $previousVersion?->documentNumber()) {
+                $quote->quote_number = $this->formatNumber($numberParts['base'], $quote->type, (int) $numberParts['revision'] + 1);
+            }
+            if ($revision) {
+                $quote->status = Quote::STATUS_DRAFT;
+            }
             $quote->fill([
                 'customer_cari_id' => $data['customer_cari_id'],
                 'currency' => $normalized['currency'],
@@ -92,9 +109,32 @@ class QuoteService
             $quote->save();
             $this->replaceItems($quote, $normalized['items']);
             app(QuoteWorkTaskService::class)->attach($quote, $tasks);
+            if ($revision) {
+                app(QuoteWorkTaskService::class)->refresh($quote);
+            }
 
             return $quote->fresh(['items.options', 'customerCari']);
         });
+    }
+
+    public function recordVersion(Quote $quote, ?array $recipients = null, ?int $userId = null): QuoteVersion
+    {
+        // Call while holding the parent quote lock to serialize version numbers.
+        $quote->load(['customerCari:id,name,short_name,tax_number,email', 'items.options']);
+
+        return $quote->versions()->create([
+            'number' => ((int) $quote->versions()->max('number')) + 1,
+            'created_by' => $userId,
+            'recipients' => $recipients,
+            'snapshot' => [
+                'quote' => $quote->getAttributes(),
+                'customer' => $quote->customerCari?->getAttributes(),
+                'items' => $quote->items->map(fn (QuoteItem $item) => [
+                    'item' => $item->getAttributes(),
+                    'options' => $item->options->map(fn (QuoteItemOption $option) => $option->getAttributes())->all(),
+                ])->all(),
+            ],
+        ]);
     }
 
     /**
@@ -455,54 +495,64 @@ class QuoteService
      */
     private function saveFirmQuote(Quote $source, array $data, int $userId): Quote
     {
-        $lastException = null;
-
-        for ($attempt = 0; $attempt < 3; $attempt++) {
-            $firm = new Quote([
-                'quote_number' => $this->nextNumber(),
-                'customer_cari_id' => $source->customer_cari_id,
-                'type' => Quote::TYPE_FIRM,
-                'status' => Quote::STATUS_DRAFT,
-                'currency' => $source->currency,
-                'vat_rate' => $data['vat_rate'],
-                'valid_until' => $data['valid_until'] ?? $source->valid_until,
-                'notes' => $data['notes'] ?? null,
-                'internal_notes' => $data['internal_notes'] ?? null,
-                'source_quote_id' => $source->id,
-                'work_task_id' => $source->work_task_id,
-                'renewal_context' => $source->renewal_context,
-                'created_by' => $userId,
-            ]);
-
-            try {
-                $firm->save();
-
-                return $firm;
-            } catch (UniqueConstraintViolationException $exception) {
-                if (str_contains($exception->getMessage(), 'source_quote_id')) {
-                    throw ValidationException::withMessages([
-                        'quote' => 'Bu birim fiyat teklifi zaten kesin teklife dönüştürülmüş.',
-                    ]);
-                }
-
-                $lastException = $exception;
-            }
+        $version = $source->versions()->latest('number')->first();
+        if ($source->isDraft() || $version?->documentNumber() !== $source->quote_number) {
+            $version = $this->recordVersion($source, userId: $userId);
         }
 
-        throw $lastException;
+        $parts = $this->numberParts($source->quote_number);
+
+        return Quote::create([
+            'quote_number' => $parts
+                ? $this->formatNumber($parts['base'], Quote::TYPE_FIRM)
+                : $this->nextNumber($source->customer_cari_id, Quote::TYPE_FIRM),
+            'customer_cari_id' => $source->customer_cari_id,
+            'type' => Quote::TYPE_FIRM,
+            'status' => Quote::STATUS_DRAFT,
+            'currency' => $source->currency,
+            'vat_rate' => $data['vat_rate'],
+            'valid_until' => $data['valid_until'] ?? $source->valid_until,
+            'notes' => $data['notes'] ?? null,
+            'internal_notes' => $data['internal_notes'] ?? null,
+            'source_quote_id' => $source->id,
+            'source_quote_version_id' => $version->id,
+            'work_task_id' => $source->work_task_id,
+            'renewal_context' => $source->renewal_context,
+            'created_by' => $userId,
+        ]);
     }
 
-    private function nextNumber(): string
+    private function nextNumber(int $customerId, string $type): string
     {
-        $max = 0;
-        $numbers = Quote::query()->where('quote_number', 'like', 'TKL%')->pluck('quote_number');
-        foreach ($numbers as $number) {
-            if (preg_match('/^TKL(\d{6})$/', (string) $number, $matches)) {
-                $max = max($max, (int) $matches[1]);
-            }
+        $customer = Cari::findOrFail($customerId);
+        $letters = preg_replace('/[^A-Z]/', '', strtoupper(Str::ascii($customer->name, 'tr')));
+        $prefix = str_pad(substr($letters, 0, 3), 3, 'X');
+        $series = $prefix.'-'.now('Europe/Istanbul')->format('y');
+
+        DB::table('quote_number_sequences')->insertOrIgnore(['series' => $series]);
+        $sequence = DB::table('quote_number_sequences')->where('series', $series);
+        $lastNumber = (int) (clone $sequence)->lockForUpdate()->value('last_number');
+        if ($lastNumber >= 999) {
+            throw ValidationException::withMessages(['quote' => 'Bu yıl için '.$prefix.' teklif numarası serisi doldu.']);
         }
 
-        return 'TKL'.str_pad((string) ($max + 1), 6, '0', STR_PAD_LEFT);
+        $sequence->update(['last_number' => $lastNumber + 1]);
+
+        return $this->formatNumber(sprintf('%s-%03d', $series, $lastNumber + 1), $type);
+    }
+
+    private function numberParts(string $number): ?array
+    {
+        return preg_match('/^(?<base>[A-Z]{3}-\d{2}-\d{3})-[BK]V(?<revision>\d{2,3})$/', $number, $parts) ? $parts : null;
+    }
+
+    private function formatNumber(string $base, string $type, int $revision = 1): string
+    {
+        if ($revision > 999) {
+            throw ValidationException::withMessages(['quote' => 'Teklif sürüm numarası sınırına ulaşıldı.']);
+        }
+
+        return sprintf('%s-%sV%02d', $base, $type === Quote::TYPE_FIRM ? 'K' : 'B', $revision);
     }
 
     private function isEnabled(mixed $value): bool

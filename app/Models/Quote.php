@@ -60,6 +60,7 @@ class Quote extends Model
         'notes',
         'internal_notes',
         'source_quote_id',
+        'source_quote_version_id',
         'work_task_id',
         'renewal_context',
         'created_by',
@@ -201,6 +202,11 @@ class Quote extends Model
         return 'Teklifimize olumlu veya olumsuz bir dönüş yapmamanız hâlinde '.$subject.' teklifte belirtilen fiyatlar üzerinden yenilenecektir.';
     }
 
+    public function sourceQuoteVersion(): BelongsTo
+    {
+        return $this->belongsTo(QuoteVersion::class);
+    }
+
     public function sourceQuote(): BelongsTo
     {
         return $this->belongsTo(self::class, 'source_quote_id');
@@ -249,6 +255,17 @@ class Quote extends Model
     public function canSendEmail(): bool
     {
         return $this->canRevise() || $this->sent_at !== null;
+    }
+
+    public function canStartRevision(): bool
+    {
+        return in_array($this->status, [self::STATUS_SENT, self::STATUS_EXPIRED], true)
+            && ! $this->items()->where('response_status', '!=', 'pending')->exists();
+    }
+
+    public function versions(): HasMany
+    {
+        return $this->hasMany(QuoteVersion::class);
     }
 
     public function canConvert(): bool
