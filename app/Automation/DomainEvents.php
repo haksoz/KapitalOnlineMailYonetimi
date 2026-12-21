@@ -11,6 +11,7 @@ use App\Models\SubscriptionPriceHistory;
 use App\Models\SubscriptionQuantityHistory;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 final class DomainEvents
 {
@@ -137,8 +138,7 @@ final class DomainEvents
     public function quoteSent(Quote $quote, array $recipients): string
     {
         $quote->loadMissing(['customerCari', 'items.options']);
-        $fingerprint = 'sent:'.($quote->sent_at?->timezone(Automation::TIMEZONE)->format('YmdHis') ?? now()->timezone(Automation::TIMEZONE)->format('YmdHis'));
-        $previousJobId = AutomationJob::max('id') ?? 0;
+        $fingerprint = 'sent:'.Str::uuid();
 
         try {
             $created = $this->bus->emit(new DomainEvent(
@@ -163,7 +163,7 @@ final class DomainEvents
         }
 
         $sent = AutomationJob::query()
-            ->where('id', '>', $previousJobId)
+            ->where('occurrence_key', 'like', '%:'.$fingerprint)
             ->where('event_type', QuotePlaceholders::eventFor($quote))
             ->where('subject_id', $quote->getKey())
             ->where('status', JobStatus::Succeeded)

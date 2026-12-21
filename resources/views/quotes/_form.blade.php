@@ -334,6 +334,14 @@
             <button type="button" class="inline-flex items-center px-3 py-2 bg-white border border-gray-300 rounded-md text-xs font-semibold text-gray-700 uppercase tracking-widest hover:bg-gray-50" @click="addLine()">Kalem ekle</button>
         </div>
         <p x-show="type === 'optional'" class="text-xs text-gray-500">Taahhüt seçenekleri ayrı birim fiyatlanır. Adet kesin teklife geçerken girilir. KDV ve genel toplam kesin teklifte hesaplanır.</p>
+        <div x-cloak x-show="type === 'optional'" class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <p class="font-semibold">Alış ve satış fiyatlarını kontrol edin</p>
+            @if ($workTask)
+                <p class="mt-1">İş Takibi’nde her abonelik için yalnızca mevcut taahhüt tipinin fiyatları kontrol edildi. Teklifi kaydetmeden önce sunacağınız diğer taahhüt seçeneklerinin alış ve satış fiyatlarını da kontrol edin.</p>
+            @else
+                <p class="mt-1">Teklifi kaydetmeden önce sunacağınız her taahhüt seçeneğinin alış ve satış fiyatlarını kontrol edin.</p>
+            @endif
+        </div>
         <p x-show="formError" x-text="formError" class="text-sm text-red-700"></p>
 
         <template x-for="(line, index) in lines" :key="line.key">

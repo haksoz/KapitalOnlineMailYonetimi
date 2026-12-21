@@ -136,24 +136,69 @@ class Quote extends Model
 
     public function renewalText(): string
     {
-        if (isset($this->renewal_context['subscriptions'])) {
-            return implode("\n\n", array_map(function ($context) {
-                $copy = clone $this;
-                $copy->renewal_context = $context;
-
-                return $copy->renewalText();
-            }, $this->renewal_context['subscriptions']));
-        }
-        $context = $this->renewal_context;
-        if (! $context) {
+        $contexts = collect($this->renewalContexts());
+        if ($contexts->isEmpty()) {
             return '';
         }
+        if ($contexts->count() > 1) {
+            return $this->groupedRenewalText($contexts);
+        }
+
+        $context = $contexts->first();
         $end = \Carbon\Carbon::parse($context['end_date'])->format('d.m.Y');
         $intro = $context['product_name'].' ürününe ait '.$context['quantity'].' lisanslık aboneliğinizin mevcut dönemi '.$end.' tarihinde sona ermektedir.';
 
         return $intro.' '.($context['auto_renew']
-            ? 'Aboneliğinizde otomatik yenileme açıktır. Yeni dönem için geçerli olacak fiyat ve ödeme bilgileri aşağıda sunulmuştur.'
+            ? 'Aboneliğinizde otomatik yenileme açıktır. '.self::renewalWithoutResponse('aboneliğiniz')
             : 'Aboneliğinizde otomatik yenileme kapalıdır. Yenileme için hazırladığımız fiyat teklifimiz aşağıdadır. Devam kararınızı iletmenizi rica ederiz.');
+    }
+
+    private function groupedRenewalText(\Illuminate\Support\Collection $contexts): string
+    {
+        $endDates = $contexts->map(fn ($context) => \Carbon\Carbon::parse($context['end_date'])->format('d.m.Y'));
+        $renewalStates = $contexts->map(fn ($context) => (bool) $context['auto_renew']);
+        $sameDate = $endDates->unique()->count() === 1;
+        $sameState = $renewalStates->unique()->count() === 1;
+
+        $intro = $sameDate
+            ? 'Aşağıda listelenen aboneliklerinizin mevcut dönemi '.$endDates->first().' tarihinde sona ermektedir.'
+            : 'Yenileme kapsamındaki aboneliklerinizi ve dönem bitiş tarihlerini aşağıda bulabilirsiniz.';
+
+        if ($sameState) {
+            $intro .= $renewalStates->first()
+                ? ' Bu aboneliklerde otomatik yenileme açıktır.'
+                : ' Bu aboneliklerde otomatik yenileme kapalıdır.';
+        }
+
+        $lines = $contexts->map(function ($context, $index) use ($endDates, $renewalStates, $sameDate, $sameState) {
+            $line = '• '.$context['product_name'].' ('.$context['quantity'].' lisans)';
+            if (! $sameDate) {
+                $line .= ' — Bitiş '.$endDates[$index];
+            }
+            if (! $sameState) {
+                $line .= ' — Otomatik yenileme '.($renewalStates[$index] ? 'açık' : 'kapalı');
+            }
+
+            return $line;
+        });
+
+        $closing = 'Yenileme için hazırladığımız fiyat teklifimiz aşağıdadır.';
+        if ($renewalStates->containsStrict(true)) {
+            $subject = $sameState ? 'abonelikleriniz' : 'otomatik yenilemesi açık abonelikleriniz';
+            $closing .= ' '.self::renewalWithoutResponse($subject);
+        }
+        if ($renewalStates->containsStrict(false)) {
+            $closing .= $sameState
+                ? ' Devam kararınızı iletmenizi rica ederiz.'
+                : ' Otomatik yenilemesi kapalı abonelikler için devam kararınızı iletmenizi rica ederiz.';
+        }
+
+        return implode("\n\n", [$intro, $lines->implode("\n"), $closing]);
+    }
+
+    private static function renewalWithoutResponse(string $subject): string
+    {
+        return 'Teklifimize olumlu veya olumsuz bir dönüş yapmamanız hâlinde '.$subject.' teklifte belirtilen fiyatlar üzerinden yenilenecektir.';
     }
 
     public function sourceQuote(): BelongsTo
@@ -199,6 +244,11 @@ class Quote extends Model
     public function canRevise(): bool
     {
         return in_array($this->status, [self::STATUS_DRAFT, self::STATUS_REJECTED], true);
+    }
+
+    public function canSendEmail(): bool
+    {
+        return $this->canRevise() || $this->sent_at !== null;
     }
 
     public function canConvert(): bool

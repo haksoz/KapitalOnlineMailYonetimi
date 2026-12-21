@@ -243,23 +243,27 @@ class QuoteController extends Controller
         ]);
         $recipients = collect($data['recipients'])->unique(fn ($email) => strtolower($email))->values()->all();
 
-        $resend = $quote->status === Quote::STATUS_REJECTED;
-        $this->quotes->transition($quote, Quote::STATUS_SENT);
+        if (! $quote->canSendEmail()) {
+            return back()->withErrors(['status' => 'Bu teklif e-posta ile gönderilemez.']);
+        }
 
+        $resend = $quote->sent_at !== null;
+        if ($quote->canRevise()) {
+            $this->quotes->transition($quote, Quote::STATUS_SENT);
+        }
         $mail = $this->events->quoteSent($quote->fresh(['customerCari', 'items.options']), $recipients);
         if ($mail !== 'sent') {
             foreach ($quote->workTasks()->open()->get() as $task) {
                 $task->record($quote->quote_number.' için e-posta henüz iletilmedi; müşteri bildirimi bekleniyor.', $request->user()->id);
             }
         }
-        $message = $resend ? 'Teklif tekrar gönderildi.' : 'Teklif gönderildi.';
-        $message .= match ($mail) {
-            'sent' => ' Fiyatlar kilitlendi ve e-posta iletildi.',
-            'disabled' => ' Fiyatlar kilitlendi. E-posta kuralı kapalı olduğu için mail gitmedi.',
-            default => ' Fiyatlar kilitlendi. E-posta iletilemedi.',
+        $message = match ($mail) {
+            'sent' => $resend ? 'Teklif e-postası tekrar gönderildi.' : 'Teklif gönderildi. Fiyatlar kilitlendi ve e-posta iletildi.',
+            'disabled' => 'E-posta kuralı kapalı olduğu için teklif e-postası gönderilemedi.',
+            default => 'Teklif e-postası iletilemedi.',
         };
 
-        return redirect()->route('quotes.show', $quote)->with('success', $message);
+        return redirect()->route('quotes.show', $quote)->with($mail === 'sent' ? 'success' : 'error', $message);
     }
 
     public function approve(Request $request, Quote $quote): RedirectResponse

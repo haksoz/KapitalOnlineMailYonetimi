@@ -86,15 +86,15 @@
         <div class="bg-white rounded-xl shadow-sm p-5 space-y-2">
             <p class="text-xs font-semibold text-gray-500 uppercase tracking-wider">İşlemler</p>
             @include('quotes._subscription-action')
-            @if ($quote->canRevise())
+            @if ($quote->canSendEmail())
                 @php
                     $recipientEmails = $quote->customerCari?->notificationEmails() ?? [];
                     $selectedRecipients = old('_quote_send') ? (array) old('recipients', []) : $recipientEmails;
                     $recipientOptions = array_values(array_unique(array_merge($recipientEmails, array_filter($selectedRecipients, 'is_string'))));
                     $recipientErrors = collect($errors->getMessages())->filter(fn ($messages, $key) => $key === 'recipients' || str_starts_with($key, 'recipients.'))->flatten()->all();
-                    $resend = $quote->status === \App\Models\Quote::STATUS_REJECTED;
+                    $resend = $quote->sent_at !== null;
                 @endphp
-                <button type="button" class="w-full text-left px-3 py-2 rounded-lg text-sm hover:bg-gray-50" x-data x-on:click="$dispatch('open-modal', 'quote-send')">{{ $resend ? 'Tekrar gönder' : 'Gönder' }}</button>
+                <button type="button" class="w-full min-h-10 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700" x-data x-on:click="$dispatch('open-modal', 'quote-send')">{{ $resend ? 'Tekrar gönder' : 'Gönder' }}</button>
                 <x-modal name="quote-send" :show="count($recipientErrors) > 0" focusable>
                     <form method="POST" action="{{ route('quotes.send', $quote) }}" class="p-6"
                         x-data="quoteRecipients(@js(['addresses' => $recipientOptions, 'selected' => $selectedRecipients]))" @submit.prevent="send()">
@@ -131,21 +131,21 @@
             @endif
             @if ($quote->isFirm() && in_array($quote->status, ['sent', 'partially_approved']) && $quote->items->contains('response_status', 'pending'))
                 <p class="pt-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Müşteri yanıtı</p>
-                <form method="POST" action="{{ route('quotes.approve', $quote) }}">@csrf<button class="w-full text-left px-3 py-2 rounded-lg text-sm font-semibold bg-green-100 text-green-800 hover:bg-green-200" type="submit">{{ $quote->items->count() > 1 ? 'Bekleyen tüm kalemleri onayla' : 'Onaylandı olarak işaretle' }}</button></form>
+                <form method="POST" action="{{ route('quotes.approve', $quote) }}">@csrf<button class="w-full min-h-10 rounded-lg border border-green-300 bg-green-50 px-4 py-2 text-sm font-semibold text-green-800 transition hover:bg-green-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-700" type="submit">{{ $quote->items->count() > 1 ? 'Bekleyen tüm kalemleri onayla' : 'Onaylandı olarak işaretle' }}</button></form>
             @endif
             @if (in_array($quote->status, ['sent', 'partially_approved']) && $quote->items->contains('response_status', 'pending'))
                 @if ($quote->isOptional())<p class="pt-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Müşteri yanıtı</p><p class="text-xs text-gray-600">Olumlu yanıtta kesin teklife dönüştürün.</p>@endif
-                <form method="POST" action="{{ route('quotes.reject', $quote) }}">@csrf<button class="w-full text-left px-3 py-2 rounded-lg text-sm font-semibold bg-red-100 text-red-800 hover:bg-red-200" type="submit">{{ $quote->isFirm() && $quote->items->count() > 1 ? 'Bekleyen tüm kalemleri reddet' : 'Reddedildi olarak işaretle' }}</button></form>
-                @if ($quote->status === 'sent')<form method="POST" action="{{ route('quotes.expire', $quote) }}">@csrf<button class="w-full text-left px-3 py-2 rounded-lg text-sm hover:bg-gray-50" type="submit">Süresi doldu</button></form>@endif
+                <form method="POST" action="{{ route('quotes.reject', $quote) }}">@csrf<button class="w-full min-h-10 rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm font-semibold text-red-800 transition hover:bg-red-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700" type="submit">{{ $quote->isFirm() && $quote->items->count() > 1 ? 'Bekleyen tüm kalemleri reddet' : 'Reddedildi olarak işaretle' }}</button></form>
+                @if ($quote->status === 'sent')<form method="POST" action="{{ route('quotes.expire', $quote) }}">@csrf<button class="w-full min-h-10 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900 transition hover:bg-amber-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700" type="submit">Süresi doldu</button></form>@endif
             @endif
             @if (in_array($quote->status, [\App\Models\Quote::STATUS_DRAFT, \App\Models\Quote::STATUS_SENT, \App\Models\Quote::STATUS_APPROVED], true))
-                <form method="POST" action="{{ route('quotes.cancel', $quote) }}">@csrf<button class="w-full text-left px-3 py-2 rounded-lg text-sm text-red-700 hover:bg-red-50" type="submit">İptal et</button></form>
+                <form method="POST" action="{{ route('quotes.cancel', $quote) }}">@csrf<button class="w-full min-h-10 rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-800 transition hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700" type="submit">İptal et</button></form>
             @endif
             @if ($quote->isDraft())
                 <form method="POST" action="{{ route('quotes.destroy', $quote) }}" onsubmit="return confirm('Taslak teklif silinsin mi?')">
                     @csrf
                     @method('DELETE')
-                    <button class="w-full text-left px-3 py-2 rounded-lg text-sm text-red-700 hover:bg-red-50" type="submit">Sil</button>
+                    <button class="w-full min-h-10 rounded-lg border border-red-300 bg-red-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700" type="submit">Sil</button>
                 </form>
             @endif
         </div>
