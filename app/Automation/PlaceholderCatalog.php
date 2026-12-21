@@ -62,6 +62,8 @@ final class PlaceholderCatalog
                 'items' => [
                     ['token' => '{yenileme_aciklamasi}', 'hint' => 'Bitiş ve otomatik yenileme durumuna uygun açıklama'],
                     ['token' => '{abonelik_ozeti}', 'hint' => 'Abonelik başına ürün, lisans adedi, dönem bitişi ve otomatik yenileme durumu'],
+                    ['token' => '{otomatik_yenileme_acik}…{/otomatik_yenileme_acik}', 'hint' => 'Yalnızca otomatik yenilemesi açık abonelik varsa aradaki metni gösterir'],
+                    ['token' => '{otomatik_yenileme_kapali}…{/otomatik_yenileme_kapali}', 'hint' => 'Yalnızca otomatik yenilemesi kapalı abonelik varsa aradaki metni gösterir'],
                     ['token' => '{abonelik_urun}', 'hint' => 'Yenilenecek ürün'],
                     ['token' => '{abonelik_lisans_adedi}', 'hint' => 'Mevcut lisans adedi'],
                     ['token' => '{abonelik_bitis_tarihi}', 'hint' => 'Yenilenecek dönemin bitiş tarihi'],

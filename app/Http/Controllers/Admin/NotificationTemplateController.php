@@ -252,7 +252,7 @@ class NotificationTemplateController extends Controller
             NotificationMail::send(
                 $validated['test_email'],
                 '[TEST] '.$template->renderSubject($replacements),
-                $template->renderBody($replacements),
+                QuotePlaceholders::renderText((string) $template->body, $quote, $replacements),
                 null,
                 QuotePlaceholders::deliveredHtml((string) $template->body, $quote),
                 [['path' => $pdf['path'], 'name' => $pdf['filename']]],

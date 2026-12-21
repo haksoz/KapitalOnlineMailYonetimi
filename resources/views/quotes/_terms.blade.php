@@ -2,7 +2,7 @@
     @if (filled($quote->notes))
         <p class="whitespace-pre-line">{{ $quote->notes }}</p>
     @endif
-    <ol class="space-y-1">
+    <ol class="list-none space-y-1">
         @include('quotes._term-items')
     </ol>
 </div>

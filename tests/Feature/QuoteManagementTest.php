@@ -254,7 +254,7 @@ class QuoteManagementTest extends TestCase
         $customer->assertSee('Birim fiyatlara KDV dahil değildir.');
         $customer->assertSee('quote-notices', false);
         $customer->assertDontSee('quote-summary-notes', false);
-        $customer->assertSee('Yıllık taahhütlü seçeneğinde, yıllık ödenir.');
+        $customer->assertSee('dönemin toplam bedeli sipariş sırasında tek seferde faturalandırılır.');
         $firmContent = $customer->getContent();
         $totalsAt = strpos($firmContent, 'Genel toplam:');
         $noticeAt = strpos($firmContent, 'class="quote-notices ');
@@ -264,9 +264,10 @@ class QuoteManagementTest extends TestCase
         $this->assertNotFalse($termsAt);
         $this->assertLessThan($noticeAt, $totalsAt);
         $this->assertLessThan($termsAt, $noticeAt);
-        $customer->assertDontSee('Aylık taahhütsüz seçeneğinde aylık ödenir.');
+        $customer->assertSee('Üyelik devam ettiği sürece her ay güncel fiyat üzerinden faturalandırılır.');
+        $customer->assertSee('8. Otomatik yenilemesi kapalı aboneliklerde, yenileme onayı iletilmediğinde yeni dönem başlatılmaz.');
         $customer->assertDontSee('Yıllık taahhüt, aylık ödeme');
-        $customer->assertSee('otomatik yenileme yapılmayacak');
+        $customer->assertDontSee('yenilemeler sistem tarafından otomatik durdurulacaktır');
         $customer->assertSee('karar@ornek.test');
         $customer->assertSee('1111111111');
         $customer->assertSee('KAPİTAL ONLİNE BİLGİSAYAR VE İLETİŞİM HİZ. TİC. LTD. ŞTİ.');

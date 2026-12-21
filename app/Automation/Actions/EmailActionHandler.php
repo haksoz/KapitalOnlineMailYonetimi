@@ -128,7 +128,7 @@ final class EmailActionHandler implements ActionHandler
             NotificationMail::send(
                 $recipients,
                 $template->renderSubject($replacements),
-                $template->renderBody($replacements),
+                QuotePlaceholders::renderText((string) $template->body, $document, $replacements),
                 MailSetting::notificationBcc(),
                 QuotePlaceholders::deliveredHtml((string) $template->body, $document),
                 [['path' => $pdf['path'], 'name' => $pdf['filename']]],

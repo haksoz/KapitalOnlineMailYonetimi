@@ -55,6 +55,7 @@ final class QuotePlaceholders
      */
     public static function renderPreview(string $template, Quote $quote): string
     {
+        $template = self::filterRenewalBlocks($template, $quote);
         $replacements = self::forQuote($quote, htmlLines: true);
         $htmlTokens = ['{kalemler}', '{fiyat_tablosu}'];
         $slots = [];
@@ -76,6 +77,22 @@ final class QuotePlaceholders
         }
 
         return $html;
+    }
+
+    public static function renderText(string $template, Quote $quote, array $replacements): string
+    {
+        return strtr(self::filterRenewalBlocks($template, $quote), $replacements);
+    }
+
+    private static function filterRenewalBlocks(string $template, Quote $quote): string
+    {
+        $states = collect($quote->renewalContexts())->map(fn (array $context) => (bool) $context['auto_renew']);
+
+        return preg_replace_callback(
+            '/\{otomatik_yenileme_(acik|kapali)\}(.*?)\{\/otomatik_yenileme_\1\}/s',
+            fn (array $matches) => $states->containsStrict($matches[1] === 'acik') ? $matches[2] : '',
+            $template,
+        );
     }
 
     public static function deliveredHtml(string $templateBody, Quote $quote): string
