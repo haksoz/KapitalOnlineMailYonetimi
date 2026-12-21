@@ -17,6 +17,12 @@ final class QuotePlaceholders
         $quote->loadMissing(['customerCari', 'items.options']);
         $cari = $quote->customerCari;
         $contexts = collect($quote->renewalContexts());
+        $priceTable = $htmlLines
+            ? ($quote->isFirm() ? self::firmLinesHtml($quote) : self::optionalPriceTableHtml($quote))
+            : self::lines($quote);
+        $lines = $quote->isOptional()
+            ? self::optionalLines($priceTable, $htmlLines)
+            : $priceTable;
 
         return [
             '{musteri}' => (string) ($cari?->short_name ?: $cari?->name ?: ''),
@@ -28,8 +34,12 @@ final class QuotePlaceholders
             '{satici}' => self::seller($quote),
             '{cari_unvani}' => (string) ($cari?->name ?: '—'),
             '{alici}' => self::buyer($quote),
-            '{kalemler}' => $htmlLines ? self::linesHtml($quote) : self::lines($quote),
+            '{kalemler}' => $lines,
+            '{fiyat_tablosu}' => $priceTable,
             '{yenileme_aciklamasi}' => $quote->renewalText(),
+            '{abonelik_ozeti}' => $contexts->map(fn (array $context) => '• '.$context['product_name'].' · '.$context['quantity'].' lisans'
+                .' · Dönem bitişi '.\Carbon\Carbon::parse($context['end_date'])->format('d.m.Y')
+                .' · Otomatik yenileme '.($context['auto_renew'] ? 'açık' : 'kapalı'))->implode("\n"),
             '{abonelik_urun}' => $contexts->pluck('product_name')->implode(', '),
             '{abonelik_lisans_adedi}' => $contexts->isEmpty() ? '' : (string) $contexts->sum('quantity'),
             '{abonelik_bitis_tarihi}' => $contexts->map(fn ($context) => \Carbon\Carbon::parse($context['end_date'])->format('d.m.Y'))->unique()->implode(', '),
@@ -41,12 +51,12 @@ final class QuotePlaceholders
     }
 
     /**
-     * Şablon metnini kaçışlayıp yalnızca kesin teklifin {kalemler} tablosunu HTML bırakır.
+     * Şablon metnini kaçışlayıp teklif tablolarını HTML olarak ekler.
      */
     public static function renderPreview(string $template, Quote $quote): string
     {
         $replacements = self::forQuote($quote, htmlLines: true);
-        $htmlTokens = ['{kalemler}'];
+        $htmlTokens = ['{kalemler}', '{fiyat_tablosu}'];
         $slots = [];
         foreach ($htmlTokens as $index => $token) {
             $slot = '%%HTMLTOKEN'.$index.'%%';
@@ -105,9 +115,9 @@ final class QuotePlaceholders
         return 'İhtiyaç duyduğunuz ürünleri ve adet bilgilerini bizimle paylaşmanız halinde, seçiminize uygun kesin teklifimizi hazırlayarak tarafınıza iletebiliriz.';
     }
 
-    public static function optionalPdfIntro(): string
+    public static function optionalDocumentIntro(): string
     {
-        return self::optionalIntro();
+        return 'Tercih ettiğiniz taahhüt seçeneğini ve yeni dönemde ihtiyaç duyduğunuz lisans adedini iletirseniz kesin teklifimizi hazırlayabiliriz.';
     }
 
     public static function documentBody(): string
@@ -188,9 +198,6 @@ final class QuotePlaceholders
     private static function lines(Quote $quote): string
     {
         $blocks = [];
-        if ($quote->isOptional()) {
-            $blocks[] = self::optionalIntro();
-        }
         foreach ($quote->items as $item) {
             $blocks[] = $quote->isFirm()
                 ? self::firmLine($quote, $item)
@@ -202,8 +209,6 @@ final class QuotePlaceholders
             $blocks[] = 'Ara toplam: '.$quote->formatMoney($summary['net'])
                 ."\n".'KDV (%'.QuoteMath::display($quote->vat_rate).'): '.$quote->formatMoney($summary['vat'])
                 ."\n".'Genel toplam: '.$quote->formatMoney($summary['gross']);
-        } else {
-            $blocks[] = 'Birim fiyatlara KDV dahil değildir.';
         }
 
         return implode("\n\n", array_filter($blocks, fn (string $block): bool => $block !== ''));
@@ -221,12 +226,19 @@ final class QuotePlaceholders
         return implode("\n", $lines);
     }
 
-    private static function linesHtml(Quote $quote): string
+    private static function optionalLines(string $prices, bool $html): string
     {
-        return $quote->isFirm() ? self::firmLinesHtml($quote) : self::optionalLinesHtml($quote);
+        $vatNote = 'Birim fiyatlara KDV dahil değildir.';
+        if (! $html) {
+            return implode("\n\n", array_filter([self::optionalIntro(), $prices, $vatNote]));
+        }
+
+        return '<p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#374151;">'.e(self::optionalIntro()).'</p>'
+            .$prices
+            .'<p style="margin:12px 0 0;font-size:14px;color:#374151;">'.e($vatNote).'</p>';
     }
 
-    private static function optionalLinesHtml(Quote $quote): string
+    private static function optionalPriceTableHtml(Quote $quote): string
     {
         $name = 'padding:8px 12px;border-bottom:1px solid #e5e7eb;font-size:14px;color:#111827;vertical-align:top;text-align:left;width:46%;';
         $head = 'padding:8px 6px;border-bottom:1px solid #e5e7eb;font-size:13px;font-weight:700;color:#111827;text-align:right;vertical-align:bottom;width:18%;';
@@ -251,12 +263,10 @@ final class QuotePlaceholders
             $rows .= '</tr>';
         }
 
-        return '<p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#374151;">'.e(self::optionalIntro()).'</p>'
-            .'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;table-layout:fixed;">'
+        return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;table-layout:fixed;">'
             .'<tr>'.$headers.'</tr>'
             .$rows
-            .'</table>'
-            .'<p style="margin:12px 0 0;font-size:14px;color:#374151;">Birim fiyatlara KDV dahil değildir.</p>';
+            .'</table>';
     }
 
     private static function firmLine(Quote $quote, QuoteItem $item): string

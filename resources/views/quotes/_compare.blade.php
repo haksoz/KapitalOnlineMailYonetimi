@@ -1,22 +1,11 @@
-@php
-    $paymentHints = [
-        \App\Models\Subscription::TAAHHUT_MONTHLY_COMMITMENT => 'Yıllık taahhüt, aylık ödeme',
-        \App\Models\Subscription::TAAHHUT_MONTHLY_NO_COMMITMENT => 'Aylık ödeme',
-        \App\Models\Subscription::TAAHHUT_ANNUAL_COMMITMENT => 'Yıllık ödeme',
-    ];
-@endphp
-
-<p class="mb-4 text-sm leading-relaxed text-gray-700">{{ \App\Automation\QuotePlaceholders::optionalIntro() }}</p>
+<p class="mb-4 text-sm leading-relaxed text-gray-700">{{ \App\Automation\QuotePlaceholders::optionalDocumentIntro() }}</p>
 
 <table class="quote-compare">
     <thead>
         <tr>
             <th></th>
             @foreach (\App\Models\Quote::COMMITMENTS as $tip)
-                <th>
-                    {{ \App\Models\Quote::commitmentLabel($tip) }}
-                    <span class="quote-pay">{{ $paymentHints[$tip] }}</span>
-                </th>
+                <th>{{ \App\Models\Quote::commitmentLabel($tip) }}</th>
             @endforeach
         </tr>
     </thead>

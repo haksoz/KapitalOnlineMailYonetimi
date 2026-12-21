@@ -682,19 +682,28 @@ class WorkTaskTest extends TestCase
 
     public function test_grouped_unit_quote_conversion_keeps_selected_job_and_releases_omitted_job(): void
     {
-        [$first, $second, $payload] = $this->bulkQuoteFixture();
+        [$first, $second, $payload] = $this->bulkQuoteFixture('annual_commitment');
+        $this->get(route('work-tasks.index'))->assertSee('Seçilenlerden birim fiyat teklifi oluştur');
         $payload['type'] = 'optional';
         foreach ($payload['items'] as &$row) {
-            $row['options'] = ['monthly_commitment' => ['enabled' => '1', 'birim_satis' => $row['birim_satis']]];
+            $row['options'] = [
+                'monthly_commitment' => ['enabled' => '1', 'birim_satis' => $row['birim_satis']],
+                'annual_commitment' => ['enabled' => '1', 'birim_satis' => '16.00'],
+            ];
         }
         unset($row);
         $this->post(route('quotes.store'), $payload)->assertSessionHasNoErrors();
         $source = Quote::latest('id')->firstOrFail();
+        $page = $this->get(route('quotes.convert', $source))->assertOk()
+            ->assertSee('Mevcut abonelik: Yıllık Taahhütlü · 8 lisans');
+        $this->assertMatchesRegularExpression('/name="lines\[1\]\[taahhut_tipi\]" value="annual_commitment"[^>]* checked/', $page->getContent());
+        $this->assertMatchesRegularExpression('/name="lines\[1\]\[quantity\]" value="8"/', $page->getContent());
         $line = $source->items->first();
         $this->post(route('quotes.convert.store', $source), ['vat_rate' => 20, 'lines' => [['include' => '1', 'quote_item_id' => $line->id, 'taahhut_tipi' => 'monthly_commitment', 'quantity' => 20]]])->assertSessionHasNoErrors();
         $firm = Quote::where('source_quote_id', $source->id)->firstOrFail();
         $this->assertSame([$first->id], $firm->workTasks->pluck('id')->all());
         $this->assertSame($first->id, $firm->items->first()->work_task_id);
+        $this->assertSame(20, $firm->items->first()->quantity);
         $this->assertTrue($first->hasBlockingQuote());
         $this->assertFalse($second->hasBlockingQuote());
         $this->assertSame('pricing', $second->fresh()->status);
@@ -718,11 +727,11 @@ class WorkTaskTest extends TestCase
         $this->assertSame('pending', $item->fresh()->response_status);
     }
 
-    private function bulkQuoteFixture(): array
+    private function bulkQuoteFixture(string $secondCommitment = 'monthly_commitment'): array
     {
         $this->actingAs(User::factory()->create(['is_active' => true]));
         $first = $this->task(['auto_renew' => false]);
-        $source = $this->subscription(['auto_renew' => false, 'customer_cari_id' => $first->customer_cari_id, 'product_id' => $first->snapshot['product_id'], 'quantity' => 8, 'bitis_tarihi' => '2026-11-15']);
+        $source = $this->subscription(['auto_renew' => false, 'customer_cari_id' => $first->customer_cari_id, 'product_id' => $first->snapshot['product_id'], 'quantity' => 8, 'bitis_tarihi' => '2026-11-15', 'taahhut_tipi' => $secondCommitment]);
         app(RenewalWorkTaskService::class)->detect();
         $second = WorkTask::where('subject_id', $source->id)->firstOrFail();
         $this->review($first);

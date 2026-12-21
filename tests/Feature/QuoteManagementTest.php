@@ -115,12 +115,13 @@ class QuoteManagementTest extends TestCase
         $customer->assertDontSee('M365-BB');
         $customer->assertSee('Birim Fiyat Teklifi');
         $customer->assertSee('birim fiyat bilgilendirmesidir');
-        $customer->assertSee('kesin teklifimizi hazırlayarak');
+        $customer->assertSee('Tercih ettiğiniz taahhüt seçeneğini ve yeni dönemde ihtiyaç duyduğunuz lisans adedini iletirseniz kesin teklifimizi hazırlayabiliriz.');
         $customer->assertDontSee('adedini yazın');
         $customer->assertSee('quote-compare', false);
-        $customer->assertSee('Yıllık taahhüt, aylık ödeme');
-        $customer->assertSee('Aylık ödeme');
-        $customer->assertSee('Yıllık ödeme');
+        $customer->assertDontSee('quote-pay', false);
+        $customer->assertSee('Taahhüt süresi 12 aydır ve fatura her ay düzenlenir.');
+        $customer->assertSee('Üyelik devam ettiği sürece her ay güncel fiyat üzerinden faturalandırılır.');
+        $customer->assertSee('dönemin toplam bedeli sipariş sırasında tek seferde faturalandırılır.');
         $customer->assertDontSee('Teklif bilgileri');
         $customer->assertDontSee('Tarih bilgileri');
         $customer->assertSee('Satıcı');
@@ -137,7 +138,7 @@ class QuoteManagementTest extends TestCase
         $customer->assertSee('Birim fiyatlara KDV dahil değildir.');
         $customer->assertSee('Sipariş geçildikten sonra iade veya iptal hakkı yoktur.');
         $content = $customer->getContent();
-        $introAt = strpos($content, 'kesin teklifimizi hazırlayarak');
+        $introAt = strpos($content, 'kesin teklifimizi hazırlayabiliriz.');
         $tableAt = strpos($content, 'class="quote-compare"');
         $vatAt = strpos($content, 'Birim fiyatlara KDV dahil değildir.');
         $noteAt = strpos($content, 'Müşteriye görünen not');
@@ -815,7 +816,11 @@ class QuoteManagementTest extends TestCase
                 && str_contains($body, 'Microsoft 365 Business Basic')
                 && str_contains($body, '5,20 USD')
                 && str_contains($body, 'Aylık Taahhütlü')
-                && str_contains($body, 'kesin teklifimizi hazırlayarak')
+                && str_contains($body, 'Tercih ettiğiniz taahhüt seçeneğini ve yeni dönemde ihtiyaç duyduğunuz lisans adedini iletirseniz kesin teklifimizi hazırlayabiliriz.')
+                && ! str_contains($body, 'class="pay"')
+                && str_contains($body, 'Taahhüt süresi 12 aydır ve fatura her ay düzenlenir.')
+                && str_contains($body, 'Üyelik devam ettiği sürece her ay güncel fiyat üzerinden faturalandırılır.')
+                && str_contains($body, 'dönemin toplam bedeli sipariş sırasında tek seferde faturalandırılır.')
                 && str_contains($body, '>Seç<')
                 && str_contains($body, 'class="tick"')
                 && str_contains($body, 'class="blank"')

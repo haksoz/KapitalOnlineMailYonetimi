@@ -51,6 +51,7 @@ final class PlaceholderCatalog
                     ['token' => '{cari_unvani}', 'hint' => 'Cari ünvanı. Yalnızca resmi ad'],
                     ['token' => '{alici}', 'hint' => 'Alıcı. Kesin teklifte ünvan, vergi no ve e-posta'],
                     ['token' => '{kalemler}', 'hint' => 'Ürün satırları. Kesin teklifte müşteri belgesindeki tablo, ara toplam, KDV ve genel toplam. KDV ve ödeme uyarıları burada yazılmaz'],
+                    ['token' => '{fiyat_tablosu}', 'hint' => 'Fiyat tablosu. Birim fiyat teklifinde giriş paragrafı ve KDV notu içermez'],
                     ['token' => '{dinamik_kosullar}', 'hint' => 'Dinamik koşullar. Kesin teklifte kalemlerdeki taahhüt tipine göre KDV ve ödeme cümleleri'],
                     ['token' => '{not}', 'hint' => 'Müşteri notu. Koşulların üstünde durur'],
                     ['token' => '{kosullar}', 'hint' => 'Müşteri belgesinin altındaki sabit koşullar'],
@@ -60,6 +61,7 @@ final class PlaceholderCatalog
                 'group' => 'Yenileme teklifi',
                 'items' => [
                     ['token' => '{yenileme_aciklamasi}', 'hint' => 'Bitiş ve otomatik yenileme durumuna uygun açıklama'],
+                    ['token' => '{abonelik_ozeti}', 'hint' => 'Abonelik başına ürün, lisans adedi, dönem bitişi ve otomatik yenileme durumu'],
                     ['token' => '{abonelik_urun}', 'hint' => 'Yenilenecek ürün'],
                     ['token' => '{abonelik_lisans_adedi}', 'hint' => 'Mevcut lisans adedi'],
                     ['token' => '{abonelik_bitis_tarihi}', 'hint' => 'Yenilenecek dönemin bitiş tarihi'],

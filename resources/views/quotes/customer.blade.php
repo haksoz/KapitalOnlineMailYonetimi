@@ -9,7 +9,6 @@
         .quote-compare thead th:first-child { width: 28%; text-align: left; }
         .quote-compare tbody th { text-align: left; font-weight: 600; color: #111827; font-size: 0.875rem; }
         .quote-compare td { text-align: right; font-size: 0.875rem; color: #111827; }
-        .quote-pay { display: block; margin-top: 0.2rem; font-size: 0.75rem; font-weight: 400; color: #6b7280; }
         .quote-summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 1.5rem; margin-top: 1rem; }
         .quote-summary-figures { margin-left: auto; text-align: right; white-space: nowrap; font-size: 0.875rem; color: #374151; }
         .quote-summary-figures p + p { margin-top: 0.25rem; }

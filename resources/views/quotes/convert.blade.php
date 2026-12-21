@@ -14,7 +14,7 @@
         <p class="text-sm text-gray-600">
             {{ $quote->quote_number }} · {{ $quote->customerCari?->name }} · {{ $quote->currencyLabel() }}
         </p>
-        <p class="text-xs text-gray-500">Satış fiyatı, birim fiyat teklifindeki kopyadan gelir. Adet burada girilir. İsterseniz dönüşüm sırasında fiyatı yeniden değiştirebilirsiniz. Alış fiyatı katalogdan tekrar okunmaz.</p>
+        <p class="text-xs text-gray-500">Satış fiyatı birim fiyat teklifinden gelir. Taahhüt seçeneğini, adedi ve satış fiyatını dönüşüm sırasında değiştirebilirsiniz.</p>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -42,14 +42,22 @@
                     foreach ($item->options as $option) {
                         $prices[$option->taahhut_tipi] = (string) \Brick\Math\BigDecimal::of((string) $option->birim_satis)->toScale(2, \Brick\Math\RoundingMode::HALF_UP);
                     }
-                    $firstTip = $item->options->sortBy(fn ($option) => array_search($option->taahhut_tipi, \App\Models\Quote::COMMITMENTS, true))->first()?->taahhut_tipi;
+                    $context = $quote->renewal_context ? $item->renewalContext() : null;
+                    $currentTip = $context['commitment'] ?? null;
+                    $currentQuantity = $context['quantity'] ?? null;
+                    $currentTipOffered = $currentTip && array_key_exists($currentTip, $prices);
+                    $defaultTip = $currentTip
+                        ? ($currentTipOffered ? $currentTip : null)
+                        : collect(\App\Models\Quote::COMMITMENTS)->first(fn ($tip) => array_key_exists($tip, $prices));
+                    $selectedTip = old('lines.'.$index.'.taahhut_tipi', $defaultTip);
+                    $quantity = old('lines.'.$index.'.quantity', $currentQuantity ?? $item->quantity);
                 @endphp
                 <div
                     class="border border-gray-200 rounded-xl p-4 space-y-3"
                     x-data="{
-                        tip: @js(old('lines.'.$index.'.taahhut_tipi', $firstTip)),
+                        tip: @js($selectedTip),
                         prices: @js($prices),
-                        satis: @js(old('lines.'.$index.'.birim_satis', $firstTip ? ($prices[$firstTip] ?? '') : '')),
+                        satis: @js(old('lines.'.$index.'.birim_satis', $prices[$selectedTip] ?? '')),
                         pick(tip) {
                             this.tip = tip;
                             this.satis = this.prices[tip] ?? '';
@@ -60,7 +68,12 @@
                     <div class="flex items-start justify-between gap-3">
                         <div>
                             <p class="font-medium text-gray-900">{{ $item->product_name }}</p>
-                            @if ($item->hasQuantity())
+                            @if ($currentTip && $currentQuantity)
+                                <p class="text-xs text-gray-500">Mevcut abonelik: {{ \App\Models\Quote::commitmentLabel($currentTip) }} · {{ $currentQuantity }} lisans</p>
+                                @unless ($currentTipOffered)
+                                    <p class="text-xs text-amber-800">Mevcut taahhüt tipi bu teklifte sunulmadı. Sunulan seçeneklerden birini seçin.</p>
+                                @endunless
+                            @elseif ($item->hasQuantity())
                                 <p class="text-xs text-gray-500">Birim fiyat teklifi adedi: {{ $item->quantity }}</p>
                             @endif
                         </div>
@@ -75,7 +88,7 @@
                             @if ($option)
                                 <label class="flex items-center justify-between gap-3 text-sm border border-gray-100 rounded-lg px-3 py-2">
                                     <span class="inline-flex items-center gap-2">
-                                        <input type="radio" name="lines[{{ $index }}][taahhut_tipi]" value="{{ $tip }}" class="border-gray-300 text-slate-600 focus:ring-slate-500" @checked(old('lines.'.$index.'.taahhut_tipi', $firstTip) === $tip) @click="pick('{{ $tip }}')">
+                                        <input type="radio" name="lines[{{ $index }}][taahhut_tipi]" value="{{ $tip }}" class="border-gray-300 text-slate-600 focus:ring-slate-500" @checked($selectedTip === $tip) @click="pick('{{ $tip }}')">
                                         {{ $option->commitmentLabel() }}
                                     </span>
                                     <span class="text-gray-600">
@@ -91,7 +104,7 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                             <x-input-label :for="'quantity_'.$index" value="Adet *" />
-                            <x-text-input :id="'quantity_'.$index" type="number" min="1" step="1" class="mt-1 block w-full" name="lines[{{ $index }}][quantity]" :value="old('lines.'.$index.'.quantity', $item->quantity)" />
+                            <x-text-input :id="'quantity_'.$index" type="number" min="1" step="1" class="mt-1 block w-full" name="lines[{{ $index }}][quantity]" :value="$quantity" />
                         </div>
                         <div>
                             <x-input-label :for="'satis_'.$index" value="Birim satış *" />

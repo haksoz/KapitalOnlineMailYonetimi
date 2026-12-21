@@ -29,7 +29,10 @@
             <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 11v6m0-10v.01"/></svg>
             <p>Aynı müşterinin <strong>fiyat kontrolü tamamlanan</strong> işlerini birlikte seçebilirsiniz.</p>
         </div>
-        <button type="submit" name="type" value="firm" :disabled="selected.length === 0" class="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">Seçilenlerden kesin teklif oluştur <span x-text="selected.length ? '(' + selected.length + ')' : ''"></span></button>
+        <div class="flex flex-wrap gap-2">
+            <button type="submit" name="type" value="firm" :disabled="selected.length === 0" class="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">Seçilenlerden kesin teklif oluştur <span x-text="selected.length ? '(' + selected.length + ')' : ''"></span></button>
+            <button type="submit" name="type" value="optional" :disabled="selected.length === 0" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 disabled:opacity-40">Seçilenlerden birim fiyat teklifi oluştur <span x-text="selected.length ? '(' + selected.length + ')' : ''"></span></button>
+        </div>
     </div>
     <div x-show="selected.length" x-cloak class="mb-3 flex justify-end">
         <button type="button" @click="selected = []" class="text-sm font-semibold text-blue-700 underline">Seçimi temizle</button>

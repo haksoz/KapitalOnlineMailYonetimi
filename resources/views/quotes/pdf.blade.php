@@ -25,7 +25,6 @@
     .compare td { text-align: right; }
     .tick { display: inline-block; width: 12px; height: 12px; border: 1px solid #111827; }
     .blank { display: inline-block; width: 46px; height: 16px; border: 1px solid #9ca3af; }
-    .pay { display: block; margin-top: 2px; font-size: 10px; font-weight: 400; color: #6b7280; }
     .lines { margin-top: 16px; }
     .lines th, .lines td { border-bottom: 1px solid #e5e7eb; padding: 6px 8px; text-align: left; }
     .lines th.mid, .lines td.mid { text-align: center; }
@@ -44,11 +43,6 @@
 
 @section('content')
     @php
-        $paymentHints = [
-            \App\Models\Subscription::TAAHHUT_MONTHLY_COMMITMENT => 'Yıllık taahhüt, aylık ödeme',
-            \App\Models\Subscription::TAAHHUT_MONTHLY_NO_COMMITMENT => 'Aylık ödeme',
-            \App\Models\Subscription::TAAHHUT_ANNUAL_COMMITMENT => 'Yıllık ödeme',
-        ];
         $logoPath = resource_path('images/ko.png');
         $logoSrc = is_file($logoPath)
             ? 'data:image/png;base64,'.base64_encode((string) file_get_contents($logoPath))
@@ -134,7 +128,7 @@
             </tr>
         </table>
     @else
-        <p class="intro">{{ \App\Automation\QuotePlaceholders::optionalPdfIntro() }}</p>
+        <p class="intro">{{ \App\Automation\QuotePlaceholders::optionalDocumentIntro() }}</p>
         <table class="compare">
             <thead>
                 <tr>
@@ -142,10 +136,7 @@
                     <th class="product">Ürün</th>
                     <th class="qty">Adet</th>
                     @foreach (\App\Models\Quote::COMMITMENTS as $tip)
-                        <th>
-                            {{ \App\Models\Quote::commitmentLabel($tip) }}
-                            <span class="pay">{{ $paymentHints[$tip] }}</span>
-                        </th>
+                        <th>{{ \App\Models\Quote::commitmentLabel($tip) }}</th>
                     @endforeach
                 </tr>
             </thead>
@@ -174,11 +165,6 @@
         <p class="note">{{ $quote->notes }}</p>
     @endif
     <ol class="terms">
-        <li>1. Sipariş geçildikten sonra iade veya iptal hakkı yoktur.</li>
-        <li>2. Sipariş geçilirken bir sonraki sene otomatik yenileme yapılıp yapılmayacağının iletilmesi rica edilir. Otomatik yenileme fiyatı sabitlemez. Fiyatlarda değişim var ise bilgi verilir.</li>
-        <li>3. Taahhütlü siparişlerde 12 ay içerisinde adet azaltma hakkı bulunmamaktadır.</li>
-        <li>4. Taahhütlü siparişlerde 12 ay içerisinde istenilen zaman adet arttırma yapılabilir, kalan gün sayısı üzerinden fatura kesilir.</li>
-        <li>5. Aylık taahhütsüz geçilen siparişlerde fiyat koruması yoktur, üyelik devam ettiği sürece aylık olarak her ayın güncel fiyatları ile faturalandırılır. Yıllık Taahütlü siparişerin 12 aylık toplam bedeli sipariş geçildiğinde faturalandırılır.</li>
-        <li>6. Sizlerden olumlu olumsuz bilgi gelmemesi durumunda, otomatik yenileme yapılmayacak ve yenilemeler sistem tarafından otomatik durdurulacaktır.</li>
+        @include('quotes._term-items')
     </ol>
 @endsection
