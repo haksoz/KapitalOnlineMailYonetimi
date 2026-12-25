@@ -39,9 +39,12 @@
                 <option value="tamamlandi" @selected(($statusFilter ?? '') === 'tamamlandi')>Tamamlandı</option>
                 <option value="eksik" @selected(($statusFilter ?? '') === 'eksik')>Eksik sipariş var</option>
                 <option value="faturalanmamis" @selected(($statusFilter ?? '') === 'faturalanmamis')>Faturalandırılmamış siparişler var</option>
-                <option value="alis_eksik" @selected(($statusFilter ?? '') === 'alis_eksik')>Alış eksik</option>
             </select>
         </div>
+        <label class="flex items-center gap-2 pb-2 text-sm font-medium text-gray-700">
+            <input type="checkbox" name="alis_eksik" value="1" @checked($purchaseMissingOnly) class="rounded border-gray-300 text-slate-600 focus:ring-slate-500">
+            Alış faturası eksik
+        </label>
         <div class="min-w-[250px]">
             <x-input-label for="search" value="Cari Ara" />
             <input id="search" name="search" type="search" value="{{ $search }}" placeholder="Cari kısa adı veya ünvanı" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-slate-500 focus:ring-slate-500">
@@ -124,7 +127,7 @@
                                         <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ring-1 ring-inset {{ $classes }}">
                                             {{ $status }}
                                         </span>
-                                        @if (($row['purchase_missing'] ?? false) && $status === 'Tamamlandı')
+                                        @if ($row['purchase_missing'])
                                             <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200">
                                                 Alış Eksik
                                             </span>
@@ -140,6 +143,9 @@
                                             <input type="hidden" name="month" value="{{ $month }}">
                                             @if (!empty($statusFilter))
                                                 <input type="hidden" name="status" value="{{ $statusFilter }}">
+                                            @endif
+                                            @if ($purchaseMissingOnly)
+                                                <input type="hidden" name="alis_eksik" value="1">
                                             @endif
                                             <button type="submit" class="inline-flex items-center px-2.5 py-1.5 text-xs font-medium rounded-md text-white bg-slate-600 hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-500">
                                                 Bu ay için siparişleri oluştur
@@ -198,7 +204,7 @@
                                                                     @csrf
                                                                     <input type="hidden" name="year" value="{{ $year }}">
                                                                     <input type="hidden" name="month" value="{{ $month }}">
-                                                                    @foreach (request()->only(['status', 'search', 'sozlesme_no', 'per_page', 'page']) as $filterName => $filterValue)
+                                                                    @foreach (request()->only(['status', 'alis_eksik', 'search', 'sozlesme_no', 'per_page', 'page']) as $filterName => $filterValue)
                                                                         <input type="hidden" name="{{ $filterName }}" value="{{ $filterValue }}">
                                                                     @endforeach
                                                                     <button type="submit" class="inline-flex items-center px-2.5 py-1.5 text-xs font-medium rounded-md text-white bg-slate-600 hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-500" aria-label="#{{ $sub->id }} aboneliğinin seçilen ay siparişini oluştur">

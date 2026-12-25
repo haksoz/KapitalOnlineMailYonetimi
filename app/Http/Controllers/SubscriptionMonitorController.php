@@ -27,6 +27,10 @@ class SubscriptionMonitorController extends Controller
         $year = (int) $request->input('year', Carbon::today()->year);
         $month = (int) $request->input('month', Carbon::today()->month);
         $statusFilter = $request->input('status', '');
+        $purchaseMissingOnly = $request->boolean('alis_eksik') || $statusFilter === 'alis_eksik';
+        if ($statusFilter === 'alis_eksik') {
+            $statusFilter = '';
+        }
         $search = trim((string) $request->input('search', ''));
 
         $monthStart = Carbon::create($year, $month, 1)->startOfDay();
@@ -211,9 +215,10 @@ class SubscriptionMonitorController extends Controller
             'eksik' => self::STATUS_EKSIK_SIPARIS,
             'faturalanmamis' => self::STATUS_FATURALANMAMIS,
         ];
-        if ($statusFilter === 'alis_eksik') {
+        if ($purchaseMissingOnly) {
             $customerSummaries = array_values(array_filter($customerSummaries, fn (array $row): bool => $row['purchase_missing']));
-        } elseif ($statusFilter !== '' && isset($statusMap[$statusFilter])) {
+        }
+        if ($statusFilter !== '' && isset($statusMap[$statusFilter])) {
             $customerSummaries = array_values(array_filter($customerSummaries, function (array $row) use ($statusMap, $statusFilter): bool {
                 return ($row['status'] ?? '') === $statusMap[$statusFilter];
             }));
@@ -270,6 +275,7 @@ class SubscriptionMonitorController extends Controller
             'monthStart' => $monthStart,
             'monthEnd' => $monthEnd,
             'statusFilter' => $statusFilter,
+            'purchaseMissingOnly' => $purchaseMissingOnly,
             'search' => $search,
             'contractNumber' => $contractNumber,
             'customerSummaries' => $customerSummariesPaginated,
@@ -313,6 +319,9 @@ class SubscriptionMonitorController extends Controller
         if ($request->filled('status')) {
             $query['status'] = $request->input('status');
         }
+        if ($request->boolean('alis_eksik')) {
+            $query['alis_eksik'] = 1;
+        }
 
         $renewedCount = count($renewalResult['renewed_ids'] ?? []);
         $extensions = $renewalResult['total_extensions'] ?? 0;
@@ -339,7 +348,7 @@ class SubscriptionMonitorController extends Controller
             ->locale('tr')->translatedFormat('F Y');
 
         return redirect()->route('subscription-monitor.index', array_merge(
-            $request->only(['status', 'search', 'sozlesme_no', 'per_page', 'page']), $validated,
+            $request->only(['status', 'alis_eksik', 'search', 'sozlesme_no', 'per_page', 'page']), $validated,
         ))->with($pending ? 'success' : 'info', $pending
             ? "#{$subscription->id} aboneliği için {$monthLabel} siparişi oluşturuldu."
             : "#{$subscription->id} aboneliği için {$monthLabel} döneminde oluşturulacak eksik sipariş bulunamadı.");
