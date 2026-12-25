@@ -190,6 +190,7 @@ class ExpenseSettlementController extends Controller
                 ]);
                 $pb->update([
                     'status' => PendingBilling::STATUS_EXPENSED,
+                    'expected_alis_at_sale_tl' => $pb->actual_alis_tl ?? $pb->expected_alis_tl,
                     'actual_satis_tl' => $lineAmount,
                 ]);
             }
@@ -256,6 +257,7 @@ class ExpenseSettlementController extends Controller
                 ->whereIn('id', $pendingBillingIds)
                 ->update([
                     'status' => PendingBilling::STATUS_PENDING,
+                    'expected_alis_at_sale_tl' => null,
                     'actual_satis_tl' => null,
                     'fee_difference_tl' => null,
                 ]);

@@ -25,6 +25,7 @@ class PendingBilling extends Model
         'status',
         'is_deleted',
         'expected_alis_tl',
+        'expected_alis_at_sale_tl',
         'expected_satis_tl',
         'exchange_rate_used',
         'amounts_updated_at',
@@ -47,6 +48,7 @@ class PendingBilling extends Model
             'period_quantity' => 'integer',
             'is_deleted' => 'boolean',
             'expected_alis_tl' => 'decimal:2',
+            'expected_alis_at_sale_tl' => 'decimal:2',
             'expected_satis_tl' => 'decimal:2',
             'exchange_rate_used' => 'decimal:6',
             'amounts_updated_at' => 'datetime',
@@ -84,13 +86,13 @@ class PendingBilling extends Model
 
     public static function feeBalancesBySubscription(array $subscriptionIds): array
     {
-        // A later purchase invoice calculates the difference against the full sale amount,
-        // including any prior balance already collected on that line.
+        // Older invoices may have neither difference field populated even though
+        // both sales amounts are known.
         return static::query()
             ->where('status', self::STATUS_INVOICED)
             ->whereIn('subscription_id', $subscriptionIds)
             ->groupBy('subscription_id')
-            ->selectRaw('subscription_id, SUM(COALESCE(fee_difference_tl, -applied_fee_difference_tl, 0)) as total')
+            ->selectRaw('subscription_id, SUM(COALESCE(fee_difference_tl, expected_satis_tl - actual_satis_tl, -applied_fee_difference_tl, 0)) as total')
             ->pluck('total', 'subscription_id')
             ->map(fn ($total) => (float) $total)
             ->all();

@@ -160,12 +160,13 @@ class AdminCariLedgerReportService
     {
         $actual = $this->toFloatOrZero($pendingBilling->actual_alis_tl);
         $expected = $this->toFloatOrZero($pendingBilling->expected_alis_tl);
+        $expectedAtSale = $pendingBilling->expected_alis_at_sale_tl;
 
-        if ($actual > 0) {
+        if ($expectedAtSale !== null) {
+            $expected = (float) $expectedAtSale;
+        } elseif ($actual > 0) {
             $expected = $actual;
-        }
-
-        if (($pendingBilling->expected_alis_tl === null || $pendingBilling->expected_alis_tl === '') && $actual === 0.0) {
+        } elseif (($pendingBilling->expected_alis_tl === null || $pendingBilling->expected_alis_tl === '') && $actual === 0.0) {
             $sub = $pendingBilling->subscription;
             $usdAlis = $sub?->usd_birim_alis !== null && $sub->usd_birim_alis !== '' ? (float) $sub->usd_birim_alis : null;
             $qty = (int) ($sub?->quantity ?? 1);

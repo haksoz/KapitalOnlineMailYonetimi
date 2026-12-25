@@ -480,6 +480,7 @@ class SalesInvoiceController extends Controller
             $pb->update([
                 'status' => PendingBilling::STATUS_INVOICED,
                 'period_quantity' => $pb->quantityForPeriod(),
+                'expected_alis_at_sale_tl' => $pb->actual_alis_tl ?? $pb->expected_alis_tl,
                 'actual_satis_tl' => $lineAmount,
                 'applied_fee_difference_tl' => ($appliedFees[$pb->id] ?? 0) / 100,
             ]);
@@ -520,6 +521,7 @@ class SalesInvoiceController extends Controller
                 ->whereIn('id', $pendingBillingIds)
                 ->update([
                     'status' => PendingBilling::STATUS_PENDING,
+                    'expected_alis_at_sale_tl' => null,
                     'actual_satis_tl' => null,
                     'fee_difference_tl' => null,
                     'applied_fee_difference_tl' => null,

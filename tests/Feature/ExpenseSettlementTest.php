@@ -70,6 +70,7 @@ class ExpenseSettlementTest extends TestCase
     {
         $user = $this->makeUser();
         [$customerCari, , $pendingBilling] = $this->makePendingOrder();
+        $pendingBilling->update(['actual_alis_tl' => 110]);
 
         $response = $this->actingAs($user)->post(route('expense-settlements.store'), [
             'customer_cari_id' => $customerCari->id,
@@ -91,6 +92,7 @@ class ExpenseSettlementTest extends TestCase
 
         $pendingBilling->refresh();
         $this->assertSame(PendingBilling::STATUS_EXPENSED, $pendingBilling->status);
+        $this->assertSame('110.00', $pendingBilling->expected_alis_at_sale_tl);
         $this->assertEquals(200.0, (float) $pendingBilling->actual_satis_tl);
         $this->assertDatabaseHas('expense_settlement_lines', [
             'expense_settlement_id' => $settlement->id,

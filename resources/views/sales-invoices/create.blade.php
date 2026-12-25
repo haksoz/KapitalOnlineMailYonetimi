@@ -113,6 +113,7 @@
                                             required
                                             class="line-amount-input w-32 ml-auto block rounded-md border-gray-300 text-right text-sm shadow-sm focus:border-slate-500 focus:ring-slate-500"
                                             data-suggested-amount="{{ $suggestedAmount }}"
+                                            data-expected-amount="{{ $pb->expectedAmountsNeedQuantityCorrection() ? $suggestedAmount : ($pb->expected_satis_tl ?? $suggestedAmount) }}"
                                             data-fark-amount="{{ $showFarkCheckbox ? $accFark : 0 }}"
                                             data-quantity="{{ $quantity }}"
                                             data-vat-rate="{{ $vatRate }}"
@@ -130,6 +131,9 @@
                                         @else
                                             <span class="text-gray-400">—</span>
                                         @endif
+                                        <p class="mt-1 text-xs text-gray-600" data-balance-after-invoice hidden>
+                                            Fatura sonrası devir <span class="whitespace-nowrap font-medium tabular-nums" data-balance-after-invoice-value></span>
+                                        </p>
                                     </td>
                                     <td class="px-4 py-2 text-center" data-fark-action-cell>
                                         @if ($showFarkCheckbox)
@@ -204,16 +208,12 @@
                         netPreview.setAttribute('aria-hidden', String(hideNetPreview));
                         row.querySelector('[data-net-with-fark]').textContent = formatTl(net / 100);
                         row.querySelector('[data-gross-total]').textContent = hasAmount ? formatTl(gross / 100) : '—';
+                        return net;
                     }
 
                     function syncFarkForSubscription(subscriptionId) {
                         const rows = Array.from(form.querySelectorAll('tr[data-subscription-id="' + subscriptionId + '"]'));
                         const balance = toCents(rows[0].querySelector('.line-amount-input').dataset.farkAmount);
-                        if (balance === 0) {
-                            rows.forEach(row => updateLinePrices(row));
-                            return;
-                        }
-
                         const direction = Math.sign(balance);
                         let manualShare = 0;
                         let selected = null;
@@ -227,22 +227,39 @@
                                 manualShare += Math.max(0, direction * difference);
                             }
                             const checkbox = row.querySelector('.add-fark-checkbox');
-                            if (selected === null && checkbox.checked) selected = checkbox;
+                            if (selected === null && checkbox?.checked) selected = checkbox;
                         });
 
                         const remaining = direction * Math.max(0, Math.abs(balance) - manualShare);
+                        let balanceAfterInvoice = balance;
                         rows.forEach(function (row) {
                             const checkbox = row.querySelector('.add-fark-checkbox');
-                            const amount = row.querySelector('[data-fark-amount-value]');
-                            const takenElsewhere = remaining !== 0 && selected !== null && checkbox !== selected;
+                            const orderSelected = orderIsSelected(row);
+                            if (checkbox) {
+                                const takenElsewhere = remaining !== 0 && selected !== null && checkbox !== selected;
+                                row.querySelector('[data-fark-amount-value]').textContent = formatTl(remaining / 100);
+                                row.querySelector('[data-fark-checkbox-wrap]').classList.toggle('invisible', takenElsewhere || remaining === 0);
+                                row.querySelector('[data-fark-taken-note]').classList.toggle('invisible', !takenElsewhere);
+                                checkbox.disabled = !orderSelected || remaining === 0 || takenElsewhere;
+                            }
 
-                            amount.textContent = formatTl(remaining / 100);
-                            row.querySelector('[data-fark-checkbox-wrap]').classList.toggle('invisible', takenElsewhere || remaining === 0);
-                            row.querySelector('[data-fark-taken-note]').classList.toggle('invisible', !takenElsewhere);
-                            checkbox.disabled = !orderIsSelected(row) || remaining === 0 || takenElsewhere;
+                            const applied = checkbox && checkbox === selected && !checkbox.disabled ? remaining : 0;
+                            const net = updateLinePrices(row, applied);
+                            const input = row.querySelector('.line-amount-input');
+                            if (orderSelected && input.value !== '' && input.validity.valid) {
+                                if (input.dataset.expectedAmount !== '') {
+                                    balanceAfterInvoice += toCents(input.dataset.expectedAmount) - net;
+                                } else {
+                                    balanceAfterInvoice -= net - toCents(input.value);
+                                }
+                            }
+                        });
 
-                            const applyFark = checkbox === selected && !checkbox.disabled;
-                            updateLinePrices(row, applyFark ? remaining : 0);
+                        rows.forEach(function (row) {
+                            const preview = row.querySelector('[data-balance-after-invoice]');
+                            preview.hidden = !orderIsSelected(row) || balanceAfterInvoice === balance;
+                            const sign = balanceAfterInvoice > 0 ? '+' : '';
+                            row.querySelector('[data-balance-after-invoice-value]').textContent = sign + formatTl(balanceAfterInvoice / 100);
                         });
                     }
 

@@ -190,6 +190,37 @@ XML;
         ]);
     }
 
+    public function test_late_supplier_invoice_updates_sale_target_and_preserves_purchase_estimate(): void
+    {
+        [$customer, , $order] = $this->makePendingOrder();
+
+        $this->actingAs($this->makeUser())->post(route('sales-invoices.store'), [
+            'customer_cari_id' => $customer->id,
+            'pending_billing_ids' => [$order->id],
+            'line_amounts' => [$order->id => 200],
+        ])->assertRedirect();
+
+        $this->post(route('pending-billings.store-supplier-invoice', $order), [
+            'supplier_invoice_number' => 'ALS-001',
+            'supplier_invoice_date' => '2026-09-01',
+            'quantity' => 1,
+            'actual_alis_tl' => 110,
+        ])->assertRedirect();
+
+        $this->get(route('admin.reports.cari-ledger.totals', ['cari_id' => $customer->id]))
+            ->assertOk()
+            ->assertJson([
+                'expected_alis_tl' => 100,
+                'actual_alis_tl' => 110,
+                'fark_alis_tl' => 10,
+                'expected_satis_tl' => 220,
+                'actual_satis_tl' => 200,
+                'fark_satis_tl' => 20,
+            ]);
+
+        $this->assertSame('20.00', $order->fresh()->fee_difference_tl);
+    }
+
     public function test_store_adds_only_the_remaining_fark_on_top_of_overridden_amount(): void
     {
         $user = $this->makeUser();
@@ -261,6 +292,41 @@ XML;
         $this->post(route('sales-invoices.revert', $invoice))->assertRedirect();
         $this->assertSame(44.0, PendingBilling::feeBalancesBySubscription([$subscription->id])[$subscription->id]);
         $this->assertNull($november->fresh()->applied_fee_difference_tl);
+    }
+
+    public function test_prior_invoices_without_recorded_fees_can_reduce_the_next_invoice(): void
+    {
+        [$customer, $subscription, $order] = $this->makePendingOrder();
+        $order->update(['period_start' => '2026-12-03', 'expected_satis_tl' => 3180.87]);
+
+        foreach ([
+            ['2026-09-03', 3066.08, 3006.32, 59.76],
+            ['2026-10-03', 3066.08, 3125.84, null],
+            ['2026-11-03', 3120.06, 3179.82, null],
+        ] as [$period, $expected, $actual, $fee]) {
+            PendingBilling::create([
+                'subscription_id' => $subscription->id,
+                'period_start' => $period,
+                'period_end' => $period,
+                'status' => PendingBilling::STATUS_INVOICED,
+                'expected_satis_tl' => $expected,
+                'actual_satis_tl' => $actual,
+                'fee_difference_tl' => $fee,
+            ]);
+        }
+
+        $this->assertEqualsWithDelta(-59.76, PendingBilling::feeBalancesBySubscription([$subscription->id])[$subscription->id], 0.001);
+
+        $this->actingAs($this->makeUser())->post(route('sales-invoices.store'), [
+            'customer_cari_id' => $customer->id,
+            'pending_billing_ids' => [$order->id],
+            'line_amounts' => [$order->id => 3180.87],
+            'add_fark' => [$order->id],
+        ])->assertRedirect();
+
+        $this->assertSame('3121.11', $order->fresh()->actual_satis_tl);
+        $this->assertSame('-59.76', $order->fresh()->applied_fee_difference_tl);
+        $this->assertEqualsWithDelta(0, PendingBilling::feeBalancesBySubscription([$subscription->id])[$subscription->id], 0.001);
     }
 
     public function test_store_rejects_negative_line_amount(): void
