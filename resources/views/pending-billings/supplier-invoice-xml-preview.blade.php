@@ -87,7 +87,7 @@
                                 <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ürün</th>
                                 <th scope="col" class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Adet</th>
                                 <th scope="col" class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">KDV hariç toplam (₺)</th>
-                                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Siparişler</th>
+                                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Alış faturası bekleyen siparişler</th>
                                 <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Hizmet dönemi</th>
                             </tr>
                         </thead>
@@ -118,24 +118,7 @@
                                             <ul class="space-y-1.5">
                                                 @foreach ($recentBillings as $rb)
                                                     <li>
-                                                        <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                                            <span class="font-medium text-gray-900">{{ $rb['period_label'] }}</span>
-                                                            @if($rb['has_supplier_invoice'])
-                                                                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 ring-1 ring-emerald-200">Alış faturası VAR</span>
-                                                            @else
-                                                                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 ring-1 ring-amber-200">Alış faturası YOK</span>
-                                                            @endif
-                                                        </div>
-                                                        @if($rb['has_supplier_invoice'])
-                                                            <div class="mt-0.5 text-xs text-gray-500 space-y-0.5">
-                                                                @if(!empty($rb['supplier_invoice_number']))
-                                                                    <div>Fatura no: <span class="font-mono text-gray-700">{{ $rb['supplier_invoice_number'] }}</span></div>
-                                                                @endif
-                                                                @if(!empty($rb['supplier_invoice_date']))
-                                                                    <div>Alış tarihi: <span class="text-gray-700">{{ $rb['supplier_invoice_date'] }}</span></div>
-                                                                @endif
-                                                            </div>
-                                                        @endif
+                                                        <span class="font-medium text-gray-900">{{ $rb['label'] }}</span>
                                                     </li>
                                                 @endforeach
                                             </ul>
@@ -152,7 +135,7 @@
                                                 @endforeach
                                             </select>
                                         @else
-                                            <span class="text-amber-600 text-sm">—</span>
+                                            <span class="text-amber-700 text-sm">Alış faturası bekleyen dönem yok.</span>
                                         @endif
                                     </td>
                                 </tr>

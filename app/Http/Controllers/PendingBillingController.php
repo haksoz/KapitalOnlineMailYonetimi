@@ -544,43 +544,26 @@ class PendingBillingController extends Controller
                 if ($subscription) {
                     $billingRows = PendingBilling::query()
                         ->where('subscription_id', $subscription->id)
+                        ->where(function ($query): void {
+                            $query->whereNull('supplier_invoice_number')
+                                ->orWhereRaw("TRIM(supplier_invoice_number) = ''");
+                        })
+                        ->whereNull('supplier_invoice_date')
+                        ->whereNull('actual_alis_tl')
                         ->orderBy('period_start')
-                        ->get(['period_start', 'supplier_invoice_number', 'supplier_invoice_date']);
+                        ->get(['period_start']);
                     foreach ($billingRows as $br) {
                         if ($br->period_start) {
                             $periods[] = [
                                 'year' => (int) $br->period_start->year,
                                 'month' => (int) $br->period_start->month,
                                 'label' => $br->period_start->locale('tr')->translatedFormat('F Y'),
-                                'has_supplier_invoice' => $br->supplier_invoice_number !== null && trim((string) $br->supplier_invoice_number) !== '' || $br->supplier_invoice_date !== null,
                             ];
                         }
                     }
 
                     // İlişkili siparişler (en güncel dönem önce)
-                    $recent = PendingBilling::query()
-                        ->where('subscription_id', $subscription->id)
-                        ->with('salesInvoiceLine')
-                        ->orderByDesc('period_start')
-                        ->get(['id', 'period_start', 'period_end', 'status', 'supplier_invoice_number', 'supplier_invoice_date']);
-                    foreach ($recent as $pb) {
-                        $recentBillings[] = [
-                            'period_label' => $pb->period_start?->locale('tr')->translatedFormat('F Y') ?? '—',
-                            'status' => $pb->status,
-                            'status_label' => match ($pb->status) {
-                                PendingBilling::STATUS_PENDING => 'Beklemede',
-                                PendingBilling::STATUS_POSTPONED => 'Ertelendi',
-                                PendingBilling::STATUS_INVOICED => 'Faturalandı',
-                                PendingBilling::STATUS_EXPENSED => 'Giderleştirildi',
-                                PendingBilling::STATUS_CANCELLED => 'İptal',
-                                default => $pb->status,
-                            },
-                            'has_supplier_invoice' => $pb->supplier_invoice_number !== null && trim((string) $pb->supplier_invoice_number) !== '' || $pb->supplier_invoice_date !== null,
-                            'has_sales_invoice' => $pb->salesInvoiceLine !== null,
-                            'supplier_invoice_number' => $pb->supplier_invoice_number,
-                            'supplier_invoice_date' => $pb->supplier_invoice_date?->format('d.m.Y'),
-                        ];
-                    }
+                    $recentBillings = array_reverse($periods);
                     // Cari kısa adı / unvanı
                     $lineCustomerNames[$index] = $subscription->customerCari?->short_name ?: $subscription->customerCari?->name;
                 }
@@ -588,32 +571,16 @@ class PendingBillingController extends Controller
             $linePeriods[$index] = $periods;
             $lineRecentBillings[$index] = $recentBillings;
 
-            // Fatura tarihine göre önerilen dönem:
-            // önce alış faturası olmayan dönemler arasında tarihe en yakın,
-            // yoksa tüm dönemler arasında tarihe en yakını seç.
+            // Alış faturası olmayan dönemlerden fatura tarihine en yakın olanı öner.
             $suggestedKey = null;
             if (count($periods) > 0 && $defaultPeriodYear !== null && $defaultPeriodMonth !== null) {
                 $refMonths = $defaultPeriodYear * 12 + $defaultPeriodMonth;
                 $bestDiff = null;
-                // Önce alış faturası olmayan dönemler
                 foreach ($periods as $p) {
-                    if ($p['has_supplier_invoice']) {
-                        continue;
-                    }
                     $diff = abs(($p['year'] * 12 + $p['month']) - $refMonths);
                     if ($bestDiff === null || $diff < $bestDiff) {
                         $bestDiff = $diff;
                         $suggestedKey = $p['year'] . '-' . str_pad((string) $p['month'], 2, '0', STR_PAD_LEFT);
-                    }
-                }
-                // Hepsi faturalıysa tüm dönemler arasında en yakını
-                if ($suggestedKey === null) {
-                    foreach ($periods as $p) {
-                        $diff = abs(($p['year'] * 12 + $p['month']) - $refMonths);
-                        if ($bestDiff === null || $diff < $bestDiff) {
-                            $bestDiff = $diff;
-                            $suggestedKey = $p['year'] . '-' . str_pad((string) $p['month'], 2, '0', STR_PAD_LEFT);
-                        }
                     }
                 }
             } elseif (count($periods) > 0) {
