@@ -39,6 +39,7 @@
                 <option value="tamamlandi" @selected(($statusFilter ?? '') === 'tamamlandi')>Tamamlandı</option>
                 <option value="eksik" @selected(($statusFilter ?? '') === 'eksik')>Eksik sipariş var</option>
                 <option value="faturalanmamis" @selected(($statusFilter ?? '') === 'faturalanmamis')>Faturalandırılmamış siparişler var</option>
+                <option value="alis_eksik" @selected(($statusFilter ?? '') === 'alis_eksik')>Alış eksik</option>
             </select>
         </div>
         <div class="min-w-[250px]">

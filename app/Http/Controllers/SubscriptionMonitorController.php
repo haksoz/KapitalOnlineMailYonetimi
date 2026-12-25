@@ -206,13 +206,14 @@ class SubscriptionMonitorController extends Controller
             }
         }
 
-        // Durum filtrelemesi (query: tamamlandi, eksik, faturalanmamis)
         $statusMap = [
             'tamamlandi' => self::STATUS_TAMAMLANDI,
             'eksik' => self::STATUS_EKSIK_SIPARIS,
             'faturalanmamis' => self::STATUS_FATURALANMAMIS,
         ];
-        if ($statusFilter !== '' && isset($statusMap[$statusFilter])) {
+        if ($statusFilter === 'alis_eksik') {
+            $customerSummaries = array_values(array_filter($customerSummaries, fn (array $row): bool => $row['purchase_missing']));
+        } elseif ($statusFilter !== '' && isset($statusMap[$statusFilter])) {
             $customerSummaries = array_values(array_filter($customerSummaries, function (array $row) use ($statusMap, $statusFilter): bool {
                 return ($row['status'] ?? '') === $statusMap[$statusFilter];
             }));
