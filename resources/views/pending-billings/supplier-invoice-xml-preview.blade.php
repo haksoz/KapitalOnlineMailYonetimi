@@ -118,7 +118,7 @@
                                             <ul class="space-y-1.5">
                                                 @foreach ($recentBillings as $rb)
                                                     <li>
-                                                        <span class="font-medium text-gray-900">{{ $rb['label'] }}</span>
+                                                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 ring-1 ring-amber-200">{{ $rb['label'] }}</span>
                                                     </li>
                                                 @endforeach
                                             </ul>
