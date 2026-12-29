@@ -32,12 +32,21 @@ class ProductController extends Controller
             $query->where('currency', $request->currency);
         }
 
+        $sort = $request->query('sort');
+        $direction = $request->query('direction') === 'desc' ? 'desc' : 'asc';
+
+        if (in_array($sort, ['name', 'stock_code', 'latest_price_change_at'], true)) {
+            $query->orderBy($sort, $direction);
+        } else {
+            $sort = null;
+        }
+
         $products = $query
             ->orderByDesc('id')
             ->paginate(50)
             ->withQueryString();
 
-        return view('products.index', compact('products'));
+        return view('products.index', compact('products', 'sort', 'direction'));
     }
 
     public function create(): View

@@ -10,6 +10,10 @@
     </x-page-toolbar>
 
     <form method="GET" action="{{ route('products.index') }}" class="mb-4 flex flex-wrap items-end gap-3">
+        @if ($sort)
+            <input type="hidden" name="sort" value="{{ $sort }}">
+            <input type="hidden" name="direction" value="{{ $direction }}">
+        @endif
         <div class="min-w-[220px] flex-1">
             <x-input-label for="search" value="Ara" />
             <x-text-input id="search" name="search" type="text" class="mt-1 block w-full" :value="request('search')" placeholder="Ürün adı veya stok kodu" />
@@ -27,17 +31,38 @@
         </div>
     </form>
 
+    @php
+        $sortUrl = fn ($column, $defaultDirection = 'asc') => route('products.index', array_merge(
+            request()->only('search', 'currency'),
+            ['sort' => $column, 'direction' => $sort === $column ? ($direction === 'asc' ? 'desc' : 'asc') : $defaultDirection],
+        ));
+        $sortAria = fn ($column) => $sort === $column ? ($direction === 'asc' ? 'ascending' : 'descending') : 'none';
+        $sortIcon = fn ($column) => $sort === $column ? ($direction === 'asc' ? '↑' : '↓') : '↕';
+    @endphp
+
     <div class="bg-white rounded-xl shadow-sm overflow-hidden">
         <div class="overflow-x-auto">
             <table class="min-w-full divide-y divide-gray-200">
                 <thead class="bg-gray-50">
                     <tr>
-                        <th scope="col" class="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ürün</th>
-                        <th scope="col" class="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Stok</th>
+                        <th scope="col" aria-sort="{{ $sortAria('name') }}" class="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                            <a href="{{ $sortUrl('name') }}" class="whitespace-nowrap hover:underline">
+                                Ürün Adı <span aria-hidden="true">{{ $sortIcon('name') }}</span>
+                            </a>
+                        </th>
+                        <th scope="col" aria-sort="{{ $sortAria('stock_code') }}" class="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                            <a href="{{ $sortUrl('stock_code') }}" class="whitespace-nowrap hover:underline">
+                                Stok Kodu <span aria-hidden="true">{{ $sortIcon('stock_code') }}</span>
+                            </a>
+                        </th>
                         <th scope="col" class="px-2 py-3 text-center text-xs font-medium text-blue-600 uppercase tracking-wider border-l border-gray-200">Aylık Taahhütlü</th>
                         <th scope="col" class="px-2 py-3 text-center text-xs font-medium text-gray-600 uppercase tracking-wider border-l border-gray-200">Aylık Taahhütsüz</th>
                         <th scope="col" class="px-2 py-3 text-center text-xs font-medium text-emerald-600 uppercase tracking-wider border-l border-gray-200">Yıllık Taahhütlü</th>
-                        <th scope="col" class="px-3 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider border-l border-gray-200">Güncelleme Tarihi</th>
+                        <th scope="col" aria-sort="{{ $sortAria('latest_price_change_at') }}" class="px-3 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider border-l border-gray-200">
+                            <a href="{{ $sortUrl('latest_price_change_at', 'desc') }}" class="whitespace-nowrap hover:underline">
+                                Güncelleme Tarihi <span aria-hidden="true">{{ $sortIcon('latest_price_change_at') }}</span>
+                            </a>
+                        </th>
                         <th scope="col" class="px-3 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider border-l border-gray-200">İşlem</th>
                     </tr>
                 </thead>
