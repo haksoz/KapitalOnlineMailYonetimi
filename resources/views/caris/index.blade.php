@@ -33,8 +33,6 @@
         </form>
     </div>
 
-    <p class="text-xs text-gray-500 mb-3">E-posta ve vade tabloda düzenlenir. Birden fazla e-posta için virgül kullanın. Alandan çıkınca veya Enter ile kaydedilir.</p>
-
     <div class="bg-white rounded-xl shadow-sm overflow-hidden">
         <div class="overflow-x-auto">
             <table class="min-w-full divide-y divide-gray-200">
@@ -66,20 +64,37 @@
                                 {{ $cari->short_name ?: $cari->name }}
                             </td>
                             <td class="px-4 py-3 text-sm">
-                                <div class="flex items-center gap-2 min-w-[18rem]">
-                                    <input
-                                        type="text"
-                                        x-model="email"
-                                        :disabled="emailBusy"
-                                        autocomplete="off"
-                                        placeholder="e-posta, e-posta"
-                                        class="block w-72 max-w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-slate-500 focus:ring-slate-500 disabled:bg-gray-50"
-                                        @blur="saveEmail()"
-                                        @keydown.enter.prevent="saveEmail()"
-                                    >
-                                    <span x-show="emailSaved" x-cloak class="text-emerald-600 text-xs font-medium">Kaydedildi</span>
-                                </div>
-                                <p x-show="emailError" x-text="emailError" x-cloak class="mt-1 text-xs text-red-600"></p>
+                                <button type="button" aria-haspopup="dialog"
+                                        :disabled="emailBusy" @click="openEmailDialog($refs.emailDialog)"
+                                        class="inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-md px-2 font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-500 disabled:opacity-50"
+                                        :class="hasEmail ? 'text-emerald-700 hover:bg-emerald-50' : 'text-gray-600 hover:bg-gray-100'">
+                                    <span aria-hidden="true" class="text-lg">✉</span>
+                                    <span class="sr-only">{{ $cari->short_name ?: $cari->name }} için e-posta</span>
+                                    <span x-text="hasEmail ? 'Var' : 'Yok'">{{ filled($cari->email) ? 'Var' : 'Yok' }}</span>
+                                </button>
+                                <span x-show="emailSaved" x-cloak role="status" class="block text-xs text-emerald-700">Kaydedildi</span>
+
+                                <dialog x-ref="emailDialog"
+                                        aria-labelledby="cari-email-title-{{ $cari->id }}"
+                                        @cancel="if (emailBusy) $event.preventDefault()"
+                                        class="m-auto w-11/12 max-w-lg rounded-xl bg-white p-5 shadow-xl backdrop:bg-slate-900/50">
+                                    <form @submit.prevent="saveEmail($refs.emailDialog)">
+                                        <h2 id="cari-email-title-{{ $cari->id }}" class="mb-4 text-lg font-semibold text-gray-900">
+                                            {{ $cari->short_name ?: $cari->name }} · E-posta
+                                        </h2>
+                                        <label for="cari-email-{{ $cari->id }}" class="font-medium text-gray-700">E-posta adresleri</label>
+                                        <input id="cari-email-{{ $cari->id }}" type="text" x-model="emailDraft"
+                                               :readonly="emailBusy" autocomplete="off" autofocus
+                                               aria-describedby="cari-email-help-{{ $cari->id }}"
+                                               class="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-slate-500 focus:ring-slate-500">
+                                        <p id="cari-email-help-{{ $cari->id }}" class="mt-1 text-xs text-gray-600">Birden fazla adresi virgülle ayırın.</p>
+                                        <p x-show="emailError" x-text="emailError" role="alert" class="mt-2 text-sm text-red-600"></p>
+                                        <div class="mt-5 flex justify-end gap-2">
+                                            <x-secondary-button @click="$refs.emailDialog.close()" x-bind:disabled="emailBusy">Vazgeç</x-secondary-button>
+                                            <x-primary-button x-bind:disabled="emailBusy" x-text="emailBusy ? 'Kaydediliyor…' : 'Kaydet'">Kaydet</x-primary-button>
+                                        </div>
+                                    </form>
+                                </dialog>
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm">
                                 <label class="inline-flex items-center gap-2 text-sm" :class="hasEmail ? 'text-gray-700' : 'text-gray-400'">
@@ -92,6 +107,7 @@
                                     >
                                     <span x-text="notificationsEnabled && hasEmail ? 'Açık' : 'Kapalı'"></span>
                                 </label>
+                                <p x-show="notifyError" x-text="notifyError" x-cloak role="alert" class="mt-1 text-xs text-red-600"></p>
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm">
                                 <div class="flex items-center gap-2">
@@ -140,12 +156,11 @@
                                 {{ $labels[$cari->cari_type] ?? '—' }}
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap text-right text-sm">
-                                <a href="{{ route('caris.edit', $cari) }}" class="text-slate-600 hover:text-slate-900 font-medium">Düzenle</a>
-                                <form action="{{ route('caris.destroy', $cari) }}" method="POST" class="inline-block ml-3" onsubmit="return confirm('Bu cariyi silmek istediğinize emin misiniz?');">
-                                    @csrf
-                                    @method('DELETE')
-                                    <button type="submit" class="text-red-600 hover:text-red-800 font-medium">Sil</button>
-                                </form>
+                                @if (auth()->user()->isAdmin())
+                                    <a href="{{ route('caris.show', ['cari' => $cari] + request()->only(['search', 'page'])) }}" class="text-slate-600 hover:text-slate-900 font-medium">İncele</a>
+                                @else
+                                    <a href="{{ route('caris.edit', $cari) }}" class="text-slate-600 hover:text-slate-900 font-medium">Düzenle</a>
+                                @endif
                             </td>
                         </tr>
                     @empty
@@ -168,7 +183,7 @@
             return {
                 url: initial.url,
                 email: initial.email || '',
-                savedEmail: initial.email || '',
+                emailDraft: '',
                 notificationsEnabled: !!initial.notificationsEnabled,
                 vadeli: !!initial.vadeli,
                 days: initial.days === null || initial.days === undefined ? 7 : initial.days,
@@ -177,6 +192,7 @@
                 emailBusy: false,
                 termBusy: false,
                 emailError: '',
+                notifyError: '',
                 termError: '',
                 emailSaved: false,
                 termSaved: false,
@@ -188,8 +204,12 @@
                 },
                 applyEmail(data) {
                     this.email = data.email || '';
-                    this.savedEmail = data.email || '';
                     this.notificationsEnabled = !!data.notifications_enabled;
+                },
+                openEmailDialog(dialog) {
+                    this.emailDraft = this.email;
+                    this.emailError = '';
+                    dialog.showModal();
                 },
                 applyTerm(data) {
                     this.vadeli = !!data.has_payment_term;
@@ -217,9 +237,13 @@
                     }
                     return data;
                 },
-                async saveEmail() {
-                    const next = String(this.email || '').trim();
-                    if (next === this.savedEmail) {
+                async saveEmail(dialog) {
+                    if (this.emailBusy) {
+                        return;
+                    }
+                    const next = this.emailDraft.trim();
+                    if (next === this.email) {
+                        dialog.close();
                         return;
                     }
                     this.emailError = '';
@@ -230,31 +254,32 @@
                             notifications_enabled: next !== '' && this.notificationsEnabled,
                         });
                         this.applyEmail(data);
+                        this.notifyError = '';
                         this.emailSaved = true;
                         setTimeout(() => { this.emailSaved = false; }, 1500);
                     } catch (error) {
                         this.emailError = error.message;
-                        this.email = this.savedEmail;
+                        return;
                     } finally {
                         this.emailBusy = false;
                     }
+                    dialog.close();
                 },
                 async saveNotify() {
                     if (! this.hasEmail) {
                         this.notificationsEnabled = false;
                         return;
                     }
-                    this.emailError = '';
+                    this.notifyError = '';
                     this.emailBusy = true;
                     try {
                         const data = await this.patch({
-                            email: String(this.email || '').trim(),
                             notifications_enabled: this.notificationsEnabled,
                         });
                         this.applyEmail(data);
                     } catch (error) {
                         this.notificationsEnabled = ! this.notificationsEnabled;
-                        this.emailError = error.message;
+                        this.notifyError = error.message;
                     } finally {
                         this.emailBusy = false;
                     }

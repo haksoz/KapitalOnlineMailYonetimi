@@ -7,6 +7,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Str;
 
 class Cari extends Model
@@ -106,6 +107,27 @@ class Cari extends Model
         $query->where('notifications_enabled', true)
             ->whereNotNull('email')
             ->where('email', '!=', '');
+    }
+
+    public function scopeWithoutActivity(Builder $query): void
+    {
+        // Keep records that are referenced even when the foreign key would cascade or clear the link.
+        foreach ([
+            ['subscriptions', 'customer_cari_id'],
+            ['subscriptions', 'provider_cari_id'],
+            ['supplier_invoices', 'cari_id'],
+            ['sales_invoices', 'customer_cari_id'],
+            ['expense_settlements', 'customer_cari_id'],
+            ['quotes', 'customer_cari_id'],
+            ['product_requests', 'cari_id'],
+            ['work_tasks', 'customer_cari_id'],
+            ['automation_jobs', 'cari_id'],
+            ['subscription_fee_movements', 'cari_id'],
+        ] as [$table, $column]) {
+            $query->whereNotExists(fn (QueryBuilder $activity) => $activity->selectRaw('1')
+                ->from($table)
+                ->whereColumn($table.'.'.$column, 'caris.id'));
+        }
     }
 
     protected static function booted(): void

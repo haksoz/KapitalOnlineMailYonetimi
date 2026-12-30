@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ExchangeRate;
 use App\Models\PendingBilling;
+use App\Models\SalesInvoiceLine;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -42,9 +43,14 @@ class AdminCariLedgerReportService
 
         $rows = collect();
         foreach ($pendingBillings as $pendingBilling) {
-            $rows->push($this->makeAlisRow($pendingBilling));
+            if (! ($filters['fee_balance'] ?? false)) {
+                $rows->push($this->makeAlisRow($pendingBilling));
+            }
+
             $rows->push($this->makeSatisRow($pendingBilling));
         }
+
+        $rows = $rows->concat($this->standaloneFeeRows($filters));
 
         $movementType = $filters['movement_type'] ?? null;
         if (in_array($movementType, ['alis', 'satis'], true)) {
@@ -86,6 +92,59 @@ class AdminCariLedgerReportService
         ];
     }
 
+    private function standaloneFeeRows(array $filters): Collection
+    {
+        if (($filters['fee_balance'] ?? false) || ($filters['movement_type'] ?? null) === 'alis'
+            || (! empty($filters['statuses']) && ! in_array(PendingBilling::STATUS_INVOICED, $filters['statuses'], true))) {
+            return collect();
+        }
+
+        return SalesInvoiceLine::query()->issuedPriceDifferences()
+            ->with(['salesInvoice.customerCari', 'feeSubscription.product'])
+            ->when($filters['subscription_id'] ?? null, fn ($query, $id) => $query->where('fee_subscription_id', $id))
+            ->whereHas('feeSubscription', function ($query) use ($filters): void {
+                $query->when($filters['product_id'] ?? null, fn ($q, $id) => $q->where('product_id', $id))
+                    ->when($filters['contract_no'] ?? null, fn ($q, $number) => $q->where('sozlesme_no', 'like', '%'.$number.'%'));
+            })
+            ->whereHas('salesInvoice', function ($query) use ($filters): void {
+                $query->when($filters['cari_id'] ?? null, fn ($q, $id) => $q->where('customer_cari_id', $id))
+                    ->when($filters['from'] ?? null, fn ($q, $date) => $q->whereDate('our_invoice_date', '>=', $date))
+                    ->when($filters['to'] ?? null, fn ($q, $date) => $q->whereDate('our_invoice_date', '<=', $date))
+                    ->when($filters['period_year'] ?? null, fn ($q, $year) => $q->whereYear('our_invoice_date', $year))
+                    ->when($filters['period_month'] ?? null, fn ($q, $month) => $q->whereMonth('our_invoice_date', $month));
+            })->get()->map(function (SalesInvoiceLine $line): array {
+                $invoice = $line->salesInvoice;
+                $date = $invoice->our_invoice_date->format('Y-m-d');
+                $amount = (float) $line->line_amount_tl;
+
+                return [
+                    'cari_id' => $invoice->customer_cari_id,
+                    'cari_unvan' => $invoice->customerCari?->short_name ?: $invoice->customerCari?->name ?: 'Tanımsız Cari',
+                    'pending_billing_id' => null,
+                    'period_start' => $date,
+                    'donem' => $invoice->our_invoice_date->format('m/Y'),
+                    'durum' => PendingBilling::STATUS_INVOICED,
+                    'sozlesme_no' => $line->feeSubscription->sozlesme_no,
+                    'urun_adi' => $line->feeSubscription->product?->name,
+                    'hareket_tipi' => 'satis',
+                    'hareket_tipi_label' => 'Fiyat farkı satışı',
+                    'hareket_tipi_order' => 2,
+                    'islem_tarihi' => $date,
+                    'islem_tarihi_sort' => $date,
+                    'beklenen_alis_tl' => 0.0,
+                    'gerceklesen_alis_tl' => 0.0,
+                    'fark_alis_tl' => 0.0,
+                    'beklenen_satis_tl' => 0.0,
+                    'gerceklesen_satis_tl' => $amount,
+                    'fark_satis_tl' => -$amount,
+                    'alis_fatura_no' => null,
+                    'alis_fatura_tarihi' => null,
+                    'satis_fatura_no' => $invoice->our_invoice_number,
+                    'satis_fatura_tarihi' => $date,
+                ];
+            });
+    }
+
     /**
      * @param  array<string, mixed>  $filters
      */
@@ -109,6 +168,13 @@ class AdminCariLedgerReportService
             $query->whereIn('status', $statuses);
         }
 
+        if ($filters['fee_balance'] ?? false) {
+            $query->select('pending_billings.*')
+                ->selectRaw(PendingBilling::FEE_BALANCE_EXPRESSION.' as ledger_fee_balance')
+                ->where('status', PendingBilling::STATUS_INVOICED)
+                ->whereRaw(PendingBilling::FEE_BALANCE_EXPRESSION.' <> 0');
+        }
+
         $cariId = $filters['cari_id'] ?? null;
         if ($cariId !== null && $cariId !== '') {
             $query->whereHas('subscription', function (Builder $builder) use ($cariId): void {
@@ -121,6 +187,10 @@ class AdminCariLedgerReportService
             $query->whereHas('subscription', function (Builder $builder) use ($productId): void {
                 $builder->where('product_id', (int) $productId);
             });
+        }
+
+        if (isset($filters['subscription_id'])) {
+            $query->where('subscription_id', $filters['subscription_id']);
         }
 
         $contractNo = $filters['contract_no'] ?? null;
@@ -252,7 +322,7 @@ class AdminCariLedgerReportService
             'beklenen_satis_tl' => $expected,
             'gerceklesen_satis_tl' => $actual,
             // Sipariş ekranı ile aynı kural: Satış Fark = Beklenen - Gerçekleşen
-            'fark_satis_tl' => $expected - $actual,
+            'fark_satis_tl' => $this->toFloatOrZero($pendingBilling->ledger_fee_balance ?? ($expected - $actual)),
             'alis_fatura_no' => null,
             'alis_fatura_tarihi' => null,
             'satis_fatura_no' => $salesInvoice?->our_invoice_number ?: $expenseSettlement?->gider_number,

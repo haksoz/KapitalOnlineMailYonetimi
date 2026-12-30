@@ -114,14 +114,11 @@ class SalesInvoice extends Model
 
     public function systemVatTotalTl(): float
     {
-        $this->loadMissing('lines.pendingBilling.subscription');
+        $this->loadMissing(['lines.pendingBilling.subscription', 'lines.feeSubscription']);
 
         $vat = 0.0;
         foreach ($this->lines as $line) {
-            $vatRate = $line->pendingBilling?->subscription?->vat_rate !== null
-                ? (float) $line->pendingBilling->subscription->vat_rate
-                : 20.0;
-            $vat += round((float) $line->line_amount_tl * ($vatRate / 100), 2);
+            $vat += round((float) $line->line_amount_tl * ($line->vatRate() / 100), 2);
         }
 
         return round($vat, 2);

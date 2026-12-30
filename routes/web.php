@@ -47,7 +47,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
 
-    Route::resource('caris', CariController::class)->except(['show']);
+    Route::resource('caris', CariController::class)->except(['show', 'destroy']);
+    Route::get('caris/{cari}', [CariController::class, 'show'])->middleware('admin')->name('caris.show');
+    Route::delete('caris/{cari}', [CariController::class, 'destroy'])->middleware('admin')->name('caris.destroy');
+    Route::post('caris/{cari}/subscriptions/{subscription}/fee', [\App\Http\Controllers\CariFeeController::class, 'store'])->middleware('admin')->name('caris.fees.store');
+    Route::delete('caris/{cari}/fee-transfers/{movement}', [\App\Http\Controllers\CariFeeController::class, 'cancelTransfer'])->middleware('admin')->name('caris.fees.cancel-transfer');
+    Route::delete('caris/{cari}/fee-waivers/{movement}', [\App\Http\Controllers\CariFeeController::class, 'reopenWaiver'])->middleware('admin')->name('caris.fees.reopen-waiver');
     Route::patch('caris/{cari}/quick', [CariController::class, 'quickUpdate'])->name('caris.quick-update');
     Route::resource('service-providers', ServiceProviderController::class)->except(['show']);
     Route::resource('products', ProductController::class);
@@ -100,6 +105,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('sales-invoices/{sales_invoice}', [SalesInvoiceController::class, 'show'])->name('sales-invoices.show');
     Route::get('sales-invoices/{sales_invoice}/invoice-details', [SalesInvoiceController::class, 'editInvoiceDetails'])->name('sales-invoices.invoice-details');
     Route::patch('sales-invoices/{sales_invoice}/invoice-details', [SalesInvoiceController::class, 'updateInvoiceDetails'])->name('sales-invoices.update-invoice-details');
+    Route::patch('sales-invoices/{sales_invoice}/fee-lines/{line}/description', [SalesInvoiceController::class, 'updateFeeDescription'])
+        ->middleware('admin')->name('sales-invoices.fee-description');
     Route::post('sales-invoices/{sales_invoice}/revert', [SalesInvoiceController::class, 'revert'])->name('sales-invoices.revert');
     Route::post('sales-invoices/{sales_invoice}/mark-paid', [SalesInvoiceController::class, 'markPaid'])->name('sales-invoices.mark-paid');
     Route::post('sales-invoices/{sales_invoice}/mark-unpaid', [SalesInvoiceController::class, 'markUnpaid'])->name('sales-invoices.mark-unpaid');

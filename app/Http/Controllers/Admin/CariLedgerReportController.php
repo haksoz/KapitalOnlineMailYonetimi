@@ -30,6 +30,9 @@ class CariLedgerReportController extends Controller
             ->get(['id', 'name', 'short_name']);
 
         $selectedCariId = $filters['cari_id'] ?? null;
+        $selectedSubscription = isset($filters['subscription_id'])
+            ? Subscription::find($filters['subscription_id'], ['id', 'sozlesme_no'])
+            : null;
 
         $subscriptionBaseQuery = Subscription::query();
         if ($selectedCariId !== null && $selectedCariId !== '') {
@@ -62,6 +65,7 @@ class CariLedgerReportController extends Controller
             'caris' => $caris,
             'products' => $products,
             'contractNumbers' => $contractNumbers,
+            'selectedSubscription' => $selectedSubscription,
             'availableStatuses' => $this->availableStatuses(),
         ]);
     }
@@ -116,6 +120,8 @@ class CariLedgerReportController extends Controller
         $validated = $request->validate([
             'cari_id' => ['nullable', 'integer', 'exists:caris,id'],
             'product_id' => ['nullable', 'integer', 'exists:products,id'],
+            'subscription_id' => ['nullable', 'integer', 'exists:subscriptions,id'],
+            'fee_balance' => ['nullable', 'boolean'],
             'from' => ['nullable', 'date'],
             'to' => ['nullable', 'date'],
             'period_year' => ['nullable', 'integer', 'min:2000', 'max:2100'],
@@ -137,6 +143,7 @@ class CariLedgerReportController extends Controller
             $to = null;
         }
 
+        $feeBalance = $request->boolean('fee_balance');
         $statuses = $validated['statuses'] ?? [
             PendingBilling::STATUS_PENDING,
             PendingBilling::STATUS_POSTPONED,
@@ -147,13 +154,15 @@ class CariLedgerReportController extends Controller
         return [
             'cari_id' => $validated['cari_id'] ?? null,
             'product_id' => $validated['product_id'] ?? null,
+            'subscription_id' => $validated['subscription_id'] ?? null,
+            'fee_balance' => $feeBalance,
             'from' => $from,
             'to' => $to,
             'period_year' => $periodYear,
             'period_month' => $periodMonth,
-            'movement_type' => $validated['movement_type'] ?? null,
+            'movement_type' => $feeBalance ? 'satis' : ($validated['movement_type'] ?? null),
             'contract_no' => isset($validated['contract_no']) ? trim((string) $validated['contract_no']) : null,
-            'statuses' => $statuses,
+            'statuses' => $feeBalance ? [PendingBilling::STATUS_INVOICED] : $statuses,
         ];
     }
 

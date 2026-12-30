@@ -3,7 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Cari;
+use App\Models\Subscription;
+use App\Models\SubscriptionFeeMovement;
 use App\Rules\CariEmailList;
+use App\Services\SubscriptionFeeService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -33,6 +36,66 @@ class CariController extends Controller
         return view('caris.index', compact('caris'));
     }
 
+    public function show(Request $request, Cari $cari, SubscriptionFeeService $fees): View
+    {
+        $subscriptions = Subscription::query()
+            ->where('customer_cari_id', $cari->id)
+            ->with('product:id,name')
+            ->orderByDesc('baslangic_tarihi')
+            ->orderByDesc('id')
+            ->get();
+
+        $ids = $subscriptions->modelKeys();
+        $openSalesDifferences = $fees->balances($ids);
+        $availableFees = $fees->balances($ids, includeDrafts: true);
+        $transfers = $fees->remainingTransfers($cari->id)->keyBy('source_subscription_id');
+        $feeHistory = SubscriptionFeeMovement::query()->where('cari_id', $cari->id)
+            ->forHistory()
+            ->latest('id')->paginate(15, pageName: 'fee_page')->withQueryString();
+        $today = today();
+        $subscriptions = $subscriptions->map(function (Subscription $subscription) use ($today, $openSalesDifferences, $availableFees) {
+            $periodEnded = $subscription->bitis_tarihi?->lte($today);
+            [$status, $ended] = match (true) {
+                $subscription->durum === Subscription::DURUM_CANCELLED => ['İptal edildi', true],
+                $subscription->durum === Subscription::DURUM_PENDING => ['İptal planlandı', false],
+                $subscription->baslangic_tarihi?->gt($today) === true => ['Başlamadı', false],
+                $periodEnded && ! $subscription->auto_renew => ['Bitti', true],
+                $periodEnded => ['Aktif · Yenileme bekleniyor', false],
+                default => ['Aktif', false],
+            };
+
+            return [
+                'subscription' => $subscription,
+                'status' => $status,
+                'ended' => $ended,
+                'openSalesDifference' => ($openSalesDifferences[$subscription->id] ?? 0) / 100.0,
+                'availableFeeCents' => $availableFees[$subscription->id] ?? 0,
+            ];
+        });
+
+        $endedSubscriptions = $subscriptions->where('ended', true);
+        $endedTotal = $endedSubscriptions->sum('openSalesDifference');
+        $endedIds = $endedSubscriptions->pluck('subscription.id')->all();
+        $closedFees = SubscriptionFeeMovement::query()->where('cari_id', $cari->id)
+            ->whereIn('source_subscription_id', $endedIds)->whereNull('reverted_at')
+            ->where(fn ($query) => $query->where('kind', SubscriptionFeeMovement::WAIVER)
+                ->orWhere(fn ($invoiced) => $invoiced
+                    ->whereIn('kind', [SubscriptionFeeMovement::INVOICE, SubscriptionFeeMovement::APPLICATION])
+                    ->whereHas('invoice', fn ($invoice) => $invoice->whereNotNull('our_invoice_number')->where('our_invoice_number', '!=', ''))))
+            ->groupBy('kind')->selectRaw('kind, SUM(amount_cents) as total_cents')->pluck('total_cents', 'kind');
+        $waivedFees = $closedFees->get(SubscriptionFeeMovement::WAIVER, 0) / 100.0;
+        $invoicedFees = ($closedFees->get(SubscriptionFeeMovement::INVOICE, 0)
+            + $closedFees->get(SubscriptionFeeMovement::APPLICATION, 0)) / 100.0;
+        $draftFees = round($endedTotal - $endedSubscriptions->sum('availableFeeCents') / 100.0, 2);
+        $listFilters = $request->only(['search', 'page']);
+        $canDelete = Cari::query()->whereKey($cari->id)->withoutActivity()->exists();
+        $transferTargets = $subscriptions->filter(fn (array $row) => ! $row['ended']
+            && $row['subscription']->durum === Subscription::DURUM_ACTIVE)->pluck('subscription');
+
+        return view('caris.show', compact('cari', 'subscriptions', 'endedTotal', 'listFilters',
+            'canDelete', 'transfers', 'feeHistory', 'transferTargets', 'waivedFees', 'invoicedFees', 'draftFees'));
+    }
+
     public function create(): View
     {
         return view('caris.create');
@@ -60,17 +123,25 @@ class CariController extends Controller
 
         $cari->update($validated);
 
-        return redirect()
-            ->route('caris.index')
-            ->with('success', 'Cari güncellendi.');
+        $destination = $request->boolean('from_details') && $request->user()->isAdmin()
+            ? route('caris.show', ['cari' => $cari] + $request->only(['search', 'page']))
+            : route('caris.index');
+
+        return redirect($destination)->with('success', 'Cari güncellendi.');
     }
 
-    public function destroy(Cari $cari): RedirectResponse
+    public function destroy(Request $request, Cari $cari): RedirectResponse
     {
-        $cari->delete();
+        $listFilters = $request->only(['search', 'page']);
+
+        if (! Cari::query()->whereKey($cari->id)->withoutActivity()->delete()) {
+            return redirect()
+                ->route('caris.show', ['cari' => $cari] + $listFilters)
+                ->with('error', 'İşlem geçmişi bulunan cariler silinemez.');
+        }
 
         return redirect()
-            ->route('caris.index')
+            ->route('caris.index', $listFilters)
             ->with('success', 'Cari silindi.');
     }
 

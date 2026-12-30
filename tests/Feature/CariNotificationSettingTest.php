@@ -223,7 +223,7 @@ class CariNotificationSettingTest extends TestCase
         $this->assertSame('2026-09-22', $cari->dueDateFrom(\Carbon\Carbon::parse('2026-09-22'))?->format('Y-m-d'));
     }
 
-    public function test_index_shows_inline_email_and_term_fields(): void
+    public function test_index_shows_email_status_and_dialog_with_inline_term_fields(): void
     {
         $user = $this->makeUser();
         Cari::create([
@@ -238,7 +238,10 @@ class CariNotificationSettingTest extends TestCase
         $this->actingAs($user)
             ->get(route('caris.index'))
             ->assertOk()
-            ->assertSee('e-posta, e-posta', false)
+            ->assertSee('aria-haspopup="dialog"', false)
+            ->assertSee('>Var</span>', false)
+            ->assertSee('<dialog x-ref="emailDialog"', false)
+            ->assertSee('E-posta adresleri')
             ->assertSee('Vadeli', false)
             ->assertSee('Peşin', false)
             ->assertSee('acme@example.com', false);

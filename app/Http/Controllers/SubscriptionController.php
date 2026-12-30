@@ -6,8 +6,10 @@ use App\Automation\DomainEvents;
 use App\Models\Cari;
 use App\Models\PendingBilling;
 use App\Models\Product;
+use App\Models\SalesInvoiceLine;
 use App\Models\ServiceProvider;
 use App\Models\Subscription;
+use App\Models\SubscriptionFeeMovement;
 use App\Models\SubscriptionQuantityChange;
 use App\Models\SubscriptionQuantityHistory;
 use App\Services\PendingBillingService;
@@ -207,12 +209,33 @@ class SubscriptionController extends Controller
             'quantityHistories' => fn ($q) => $q->with('changedBy:id,name')->limit(10),
         ]);
 
-        $orderSummaries = PendingBilling::where('subscription_id', $subscription->id)
-            ->orderByDesc('period_start')
-            ->paginate(15)
-            ->withQueryString();
+        $orders = PendingBilling::query()->where('subscription_id', $subscription->id);
+        $fees = SubscriptionFeeMovement::query()->where('cari_id', $subscription->customer_cari_id)
+            ->whereNull('reverted_at')
+            ->where(fn ($query) => $query->where('source_subscription_id', $subscription->id)
+                ->orWhere('target_subscription_id', $subscription->id));
 
-        return view('subscriptions.show', compact('subscription', 'orderSummaries'));
+        $feeInvoices = (clone $fees)->where('kind', SubscriptionFeeMovement::INVOICE);
+        $entries = (clone $orders)->select('id')->selectRaw("'order' as entry_type, period_start as entry_date")->toBase()
+            ->unionAll((clone $feeInvoices)->select('id')->selectRaw("'fee' as entry_type, created_at as entry_date")->toBase());
+        $orderSummaries = DB::query()->fromSub($entries, 'subscription_entries')
+            ->orderByDesc('entry_date')->orderBy('entry_type')->orderByDesc('id')
+            ->paginate(15)->withQueryString();
+
+        $ordersOnPage = $orders->whereKey($orderSummaries->getCollection()->where('entry_type', 'order')->pluck('id')->all())
+            ->with('salesInvoiceLine.salesInvoice:id,order_number,our_invoice_number')->get()->keyBy('id');
+        $feesOnPage = $feeInvoices->whereKey($orderSummaries->getCollection()->where('entry_type', 'fee')->pluck('id')->all())
+            ->with('invoice:id,order_number,our_invoice_number,our_invoice_date')->get()->keyBy('id');
+        $orderSummaries->setCollection($orderSummaries->getCollection()->map(
+            fn ($entry) => $entry->entry_type === 'order' ? $ordersOnPage->get($entry->id) : $feesOnPage->get($entry->id)
+        )->filter()->values());
+
+        $openSalesDifference = PendingBilling::feeBalancesBySubscription([$subscription->id])[$subscription->id] ?? 0;
+        $feeHistory = $fees->where('kind', '!=', SubscriptionFeeMovement::INVOICE)
+            ->forHistory()
+            ->latest('id')->paginate(15, pageName: 'fee_page')->withQueryString();
+
+        return view('subscriptions.show', compact('subscription', 'orderSummaries', 'openSalesDifference', 'feeHistory'));
     }
 
     public function orderSummaryTotals(Subscription $subscription): \Illuminate\Http\JsonResponse
@@ -243,11 +266,15 @@ class SubscriptionController extends Controller
             }
         }
 
+        $issuedPriceDifference = (float) SalesInvoiceLine::query()->issuedPriceDifferences()
+            ->where('fee_subscription_id', $subscription->id)->sum('line_amount_tl');
+
         return response()->json([
             'expected_satis_tl' => round($expectedSatis, 2),
             'actual_alis_tl' => round($actualAlis, 2),
-            'actual_satis_tl' => round($actualSatis, 2),
-            'fark_tl' => round($fark, 2),
+            'actual_satis_tl' => round($actualSatis + $issuedPriceDifference, 2),
+            'fark_tl' => round($fark - $issuedPriceDifference, 2),
+            'issued_price_difference_tl' => round($issuedPriceDifference, 2),
         ]);
     }
 

@@ -80,7 +80,8 @@
                                     $quantity = $pb->quantityForPeriod();
                                     $vatRate = (float) ($pb->subscription->vat_rate ?? 20);
                                     $accFark = $accumulatedFarkBySubscription[$pb->subscription_id ?? 0] ?? 0;
-                                    $showFarkCheckbox = $accFark != 0;
+                                    $feePool = $feePools[$pb->subscription_id] ?? [];
+                                    $showFarkCheckbox = $feePool !== [];
                                 @endphp
                                 <tr class="hover:bg-gray-50" data-subscription-id="{{ $pb->subscription_id }}">
                                     @if (!($fromSelection ?? false))
@@ -126,8 +127,13 @@
                                         </p>
                                     </td>
                                     <td class="px-4 py-2 text-sm text-right" data-fark-amount-cell>
-                                        @if ($accFark != 0)
+                                        @if ($showFarkCheckbox)
                                             <span class="{{ $accFark > 0 ? 'text-amber-700' : 'text-slate-600' }} font-medium" data-fark-amount-value>{{ number_format($accFark, 2, ',', '.') }} ₺</span>
+                                            @foreach ($feePool as $part)
+                                                @if ($part['transfer'])
+                                                    <p class="mt-1 text-xs text-gray-600">{{ $part['transfer']->source_contract }} devri · {{ number_format($part['amount'] / 100, 2, ',', '.') }} TL</p>
+                                                @endif
+                                            @endforeach
                                         @else
                                             <span class="text-gray-400">—</span>
                                         @endif
@@ -214,6 +220,7 @@
                     function syncFarkForSubscription(subscriptionId) {
                         const rows = Array.from(form.querySelectorAll('tr[data-subscription-id="' + subscriptionId + '"]'));
                         const balance = toCents(rows[0].querySelector('.line-amount-input').dataset.farkAmount);
+                        const offsets = balance === 0 && rows[0].querySelector('.add-fark-checkbox') !== null;
                         const direction = Math.sign(balance);
                         let manualShare = 0;
                         let selected = null;
@@ -236,14 +243,16 @@
                             const checkbox = row.querySelector('.add-fark-checkbox');
                             const orderSelected = orderIsSelected(row);
                             if (checkbox) {
-                                const takenElsewhere = remaining !== 0 && selected !== null && checkbox !== selected;
+                                const available = remaining !== 0 || offsets;
+                                const takenElsewhere = available && selected !== null && checkbox !== selected;
                                 row.querySelector('[data-fark-amount-value]').textContent = formatTl(remaining / 100);
-                                row.querySelector('[data-fark-checkbox-wrap]').classList.toggle('invisible', takenElsewhere || remaining === 0);
+                                row.querySelector('[data-fark-checkbox-wrap]').classList.toggle('invisible', takenElsewhere || !available);
                                 row.querySelector('[data-fark-taken-note]').classList.toggle('invisible', !takenElsewhere);
-                                checkbox.disabled = !orderSelected || remaining === 0 || takenElsewhere;
+                                checkbox.disabled = !orderSelected || !available || takenElsewhere;
                             }
 
-                            const applied = checkbox && checkbox === selected && !checkbox.disabled ? remaining : 0;
+                            const applied = checkbox && checkbox === selected && !checkbox.disabled
+                                ? Math.max(-toCents(row.querySelector('.line-amount-input').value), remaining) : 0;
                             const net = updateLinePrices(row, applied);
                             const input = row.querySelector('.line-amount-input');
                             if (orderSelected && input.value !== '' && input.validity.valid) {

@@ -8,8 +8,10 @@ use App\Models\ExchangeRate;
 use App\Models\PendingBilling;
 use App\Models\SalesInvoice;
 use App\Models\SalesInvoiceLine;
+use App\Models\SubscriptionFeeMovement;
 use App\Services\SalesInvoiceXmlParser;
 use App\Services\PendingBillingService;
+use App\Services\SubscriptionFeeService;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\View\View;
@@ -23,7 +25,8 @@ class SalesInvoiceController extends Controller
         $paymentStatus = $request->get('payment_status');
 
         $query = SalesInvoice::query()
-            ->with(['customerCari', 'lines.pendingBilling.subscription.product', 'lines.pendingBilling.subscription.quantityChanges', 'lines.pendingBilling.subscription.quantityHistories']);
+            ->with(['customerCari', 'lines.pendingBilling.subscription.product', 'lines.pendingBilling.subscription.quantityChanges',
+                'lines.pendingBilling.subscription.quantityHistories', 'lines.feeSubscription.product', 'lines.feeApplications']);
 
         if ($search) {
             $query->where(function ($q) use ($search) {
@@ -147,10 +150,11 @@ class SalesInvoiceController extends Controller
                 $q->whereNull('our_invoice_number')->orWhere('our_invoice_number', '');
             })
             ->where('customer_cari_id', $cari->id)
-            ->whereHas('lines.pendingBilling.subscription', function ($q) use ($sozlesmeNos): void {
-                $q->whereIn('sozlesme_no', $sozlesmeNos);
+            ->where(function ($query) use ($sozlesmeNos): void {
+                $query->whereHas('lines.pendingBilling.subscription', fn ($q) => $q->whereIn('sozlesme_no', $sozlesmeNos))
+                    ->orWhereHas('lines.feeSubscription', fn ($q) => $q->whereIn('sozlesme_no', $sozlesmeNos));
             })
-            ->with(['customerCari', 'lines.pendingBilling.subscription'])
+            ->with(['customerCari', 'lines.pendingBilling.subscription', 'lines.feeSubscription'])
             ->orderByDesc('id')
             ->get();
 
@@ -164,7 +168,8 @@ class SalesInvoiceController extends Controller
                 'cari_name' => $inv->customerCari?->short_name ?: $inv->customerCari?->name,
                 'total_amount_tl' => $inv->total_amount_tl !== null ? (float) $inv->total_amount_tl : null,
                 'line_count' => $inv->lines->count(),
-                'sozlesme_nos' => $inv->lines->pluck('pendingBilling.subscription.sozlesme_no')->filter()->unique()->values()->all(),
+                'sozlesme_nos' => $inv->lines->map(fn (SalesInvoiceLine $line) => $line->subscriptionForInvoice()?->sozlesme_no)
+                    ->filter()->unique()->values()->all(),
             ])->all(),
         ]);
 
@@ -242,12 +247,7 @@ class SalesInvoiceController extends Controller
         if ($salesInvoice->order_number === null || $salesInvoice->order_number === '') {
             $update['order_number'] = SalesInvoice::getNextFaturaTakipNo();
         }
-        $issuedNow = blank($salesInvoice->our_invoice_number) && filled($update['our_invoice_number'] ?? null);
-        $salesInvoice->update($update);
-        $salesInvoice->refreshDueDate();
-        if ($issuedNow) {
-            app(DomainEvents::class)->invoiceIssued($salesInvoice->fresh(['customerCari', 'lines.pendingBilling.subscription']) ?? $salesInvoice);
-        }
+        $this->saveIssuedInvoice($salesInvoice, $update, onlyDraft: true);
 
         $request->session()->forget('sales_invoice_xml_parsed');
 
@@ -303,9 +303,10 @@ class SalesInvoiceController extends Controller
                 ->get();
         }
 
-        $accumulatedFarkBySubscription = PendingBilling::feeBalancesBySubscription(
-            $pendingBillings->pluck('subscription_id')->unique()->values()->all()
+        $feePools = app(SubscriptionFeeService::class)->invoicePools(
+            (int) $customerCariId, $pendingBillings->pluck('subscription_id')->unique()->values()->all()
         );
+        $accumulatedFarkBySubscription = array_map(fn (array $pool) => array_sum(array_column($pool, 'amount')) / 100, $feePools);
 
         $usdEfektifSelling = $this->getUsdEfektifSelling();
         $saleAmounts = $pendingBillings->mapWithKeys(fn (PendingBilling $billing) => [
@@ -317,6 +318,7 @@ class SalesInvoiceController extends Controller
             'customerCariId' => $customerCariId,
             'pendingBillings' => $pendingBillings,
             'accumulatedFarkBySubscription' => $accumulatedFarkBySubscription,
+            'feePools' => $feePools,
             'fromSelection' => $fromSelection,
             'saleAmounts' => $saleAmounts,
         ]);
@@ -389,7 +391,7 @@ class SalesInvoiceController extends Controller
         $pendingBillings = PendingBilling::query()
             ->with(['subscription.quantityChanges', 'subscription.quantityHistories'])
             ->whereIn('id', $ids)
-            ->where('status', PendingBilling::STATUS_PENDING)
+            ->whereIn('status', [PendingBilling::STATUS_PENDING, PendingBilling::STATUS_POSTPONED])
             ->whereHas('subscription', fn ($q) => $q->where('customer_cari_id', $customerCariId))
             ->orderBy('period_start')
             ->orderBy('id')
@@ -415,12 +417,14 @@ class SalesInvoiceController extends Controller
                 ->with('error', 'Farklı carilere ait siparişler aynı faturaya geçirilemez.');
         }
 
-        $remainingFees = array_map(
-            fn ($total) => (int) round($total * 100),
-            PendingBilling::feeBalancesBySubscription($pendingBillings->pluck('subscription_id')->unique()->values()->all())
+        $fees = app(SubscriptionFeeService::class);
+        $feePools = $fees->invoicePools(
+            $customerCariId, $pendingBillings->pluck('subscription_id')->unique()->values()->all()
         );
+        $remainingFees = array_map(fn (array $pool) => array_sum(array_column($pool, 'amount')), $feePools);
         $usdRate = $this->getUsdEfektifSelling();
         $appliedFees = [];
+        $allocationsByOrder = [];
 
         // Allocate manual adjustments first so the checkbox can only apply the remainder.
         foreach ($pendingBillings as $pb) {
@@ -437,6 +441,7 @@ class SalesInvoiceController extends Controller
             $applied = $direction * min(abs($balance), max(0, $direction * $difference));
             $appliedFees[$pb->id] = $applied;
             $remainingFees[$subscriptionId] -= $applied;
+            $allocationsByOrder[$pb->id] = $fees->allocate($feePools[$subscriptionId], $applied);
         }
 
         // Faturalama anında beklenen alış/satış tutarlarını snapshot olarak kaydet.
@@ -450,14 +455,17 @@ class SalesInvoiceController extends Controller
 
         $resolvedLineAmounts = [];
         $total = 0;
+        $selectedSubscriptions = [];
         foreach ($pendingBillings as $pb) {
             $base = (int) round($lineAmountsById[$pb->id] * 100);
             $automaticFee = 0;
-            if (in_array((int) $pb->id, $addFarkIds, true)) {
+            if (in_array((int) $pb->id, $addFarkIds, true) && ! isset($selectedSubscriptions[$pb->subscription_id])) {
                 $automaticFee = $remainingFees[$pb->subscription_id] ?? 0;
                 $automaticFee = max(-$base, $automaticFee);
                 $appliedFees[$pb->id] = ($appliedFees[$pb->id] ?? 0) + $automaticFee;
-                $remainingFees[$pb->subscription_id] = 0;
+                $allocationsByOrder[$pb->id] = array_merge($allocationsByOrder[$pb->id] ?? [],
+                    $fees->allocate($feePools[$pb->subscription_id], $automaticFee, selected: true));
+                $selectedSubscriptions[$pb->subscription_id] = true;
             }
             $resolvedLineAmounts[$pb->id] = ($base + $automaticFee) / 100;
             $total += $base + $automaticFee;
@@ -471,7 +479,7 @@ class SalesInvoiceController extends Controller
 
         foreach ($pendingBillings as $pb) {
             $lineAmount = $resolvedLineAmounts[$pb->id];
-            SalesInvoiceLine::create([
+            $line = SalesInvoiceLine::create([
                 'sales_invoice_id' => $salesInvoice->id,
                 'pending_billing_id' => $pb->id,
                 'line_amount_tl' => $lineAmount,
@@ -484,6 +492,7 @@ class SalesInvoiceController extends Controller
                 'actual_satis_tl' => $lineAmount,
                 'applied_fee_difference_tl' => ($appliedFees[$pb->id] ?? 0) / 100,
             ]);
+            $fees->recordApplications($salesInvoice, $line, $allocationsByOrder[$pb->id] ?? []);
         }
 
         return redirect()
@@ -494,16 +503,18 @@ class SalesInvoiceController extends Controller
     public function revert(SalesInvoice $sales_invoice): RedirectResponse
     {
         $revertedCount = 0;
-        $reverted = DB::transaction(function () use ($sales_invoice, &$revertedCount): bool {
+        $feeSubscriptionId = null;
+        $reverted = DB::transaction(function () use ($sales_invoice, &$revertedCount, &$feeSubscriptionId): bool {
             Cari::query()->lockForUpdate()->findOrFail($sales_invoice->customer_cari_id);
+            $sales_invoice->refresh();
 
             $lines = $sales_invoice->lines()
-                ->select(['id', 'pending_billing_id'])
+                ->select(['id', 'pending_billing_id', 'fee_subscription_id'])
                 ->lockForUpdate()
                 ->get();
 
             $pendingBillingIds = $lines->pluck('pending_billing_id')->filter()->values()->all();
-            if ($pendingBillingIds === []) {
+            if ($lines->isEmpty()) {
                 return false;
             }
 
@@ -516,6 +527,21 @@ class SalesInvoiceController extends Controller
                 || $pendingBillings->contains(fn (PendingBilling $pendingBilling): bool => $pendingBilling->status !== PendingBilling::STATUS_INVOICED)) {
                 return false;
             }
+
+            $feeMovements = SubscriptionFeeMovement::query()->where('sales_invoice_id', $sales_invoice->id)->whereNull('reverted_at');
+
+            $sourceSubscriptions = $pendingBillings->pluck('subscription_id')->unique();
+            if (SubscriptionFeeMovement::query()->whereNull('reverted_at')
+                ->whereIn('source_subscription_id', $sourceSubscriptions)
+                ->whereIn('kind', [SubscriptionFeeMovement::WAIVER, SubscriptionFeeMovement::INVOICE, SubscriptionFeeMovement::APPLICATION])
+                ->exists()) {
+                return false;
+            }
+
+            $feeMovements->update([
+                'reverted_at' => now(),
+                'invoice_reference' => $sales_invoice->our_invoice_number ?: $sales_invoice->order_number,
+            ]);
 
             PendingBilling::query()
                 ->whereIn('id', $pendingBillingIds)
@@ -530,6 +556,7 @@ class SalesInvoiceController extends Controller
             $sales_invoice->lines()->delete();
             $sales_invoice->delete();
             $revertedCount = count($pendingBillingIds);
+            $feeSubscriptionId = $lines->pluck('fee_subscription_id')->filter()->first();
 
             return true;
         });
@@ -537,12 +564,20 @@ class SalesInvoiceController extends Controller
         if (! $reverted) {
             return redirect()
                 ->route('sales-invoices.show', $sales_invoice)
-                ->with('error', 'Faturalandırma geri alınamadı. Faturaya bağlı siparişlerin durumunu kontrol edin.');
+                ->with('error', 'Faturalandırma geri alınamadı. Bağlı siparişleri ve satış farkı geçmişini kontrol edin.');
+        }
+
+        if ($revertedCount === 0 && $feeSubscriptionId) {
+            return redirect()
+                ->route('subscriptions.show', $feeSubscriptionId)
+                ->with('success', 'Fiyat farkı faturalandırması geri alındı. Tutar aboneliğin açık satış farkına döndü.');
         }
 
         return redirect()
             ->route('pending-billings.index', ['status' => PendingBilling::STATUS_PENDING])
-            ->with('success', $revertedCount . ' sipariş tekrar bekleyen siparişlere alındı.');
+            ->with('success', $revertedCount > 0
+                ? $revertedCount . ' sipariş tekrar bekleyen siparişlere alındı.'
+                : 'Fiyat farkı taslağı geri alındı ve tutar yeniden kullanılabilir.');
     }
 
     public function show(SalesInvoice $sales_invoice): View
@@ -553,6 +588,8 @@ class SalesInvoiceController extends Controller
             'lines.pendingBilling.subscription.customerCari',
             'lines.pendingBilling.subscription.quantityChanges',
             'lines.pendingBilling.subscription.quantityHistories',
+            'lines.feeSubscription.product',
+            'lines.feeApplications',
         ]);
 
         return view('sales-invoices.show', ['salesInvoice' => $sales_invoice]);
@@ -566,6 +603,31 @@ class SalesInvoiceController extends Controller
             'salesInvoice' => $sales_invoice,
             'suggestedDueDate' => $sales_invoice->computeDueDate(),
         ]);
+    }
+
+    public function updateFeeDescription(Request $request, SalesInvoice $sales_invoice, SalesInvoiceLine $line): RedirectResponse
+    {
+        $validated = $request->validate(['fee_description' => ['nullable', 'string', 'max:300']]);
+        $description = trim(preg_replace('/[\t\r\n]+/', ' ', $validated['fee_description'] ?? ''));
+
+        DB::transaction(function () use ($sales_invoice, $line, $description): void {
+            Cari::query()->lockForUpdate()->findOrFail($sales_invoice->customer_cari_id);
+            $invoice = SalesInvoice::query()->lockForUpdate()->findOrFail($sales_invoice->id);
+            $feeLine = $invoice->lines()->where(fn ($query) => $query->whereNotNull('fee_subscription_id')
+                ->orWhereHas('feeApplications'))->findOrFail($line->id);
+            if (filled($invoice->our_invoice_number)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'fee_description' => 'Kesilmiş faturanın satır açıklaması değiştirilemez.',
+                ]);
+            }
+
+            $feeLine->update(['description' => $description === '' ? null : $description]);
+            SubscriptionFeeMovement::query()->where('sales_invoice_line_id', $feeLine->id)
+                ->where('kind', SubscriptionFeeMovement::INVOICE)
+                ->update(['note' => $feeLine->description]);
+        }, 3);
+
+        return redirect()->route('sales-invoices.show', $sales_invoice)->with('success', 'Fatura satırı açıklaması kaydedildi.');
     }
 
     public function updateInvoiceDetails(Request $request, SalesInvoice $sales_invoice): RedirectResponse
@@ -617,9 +679,7 @@ class SalesInvoiceController extends Controller
             $diffReason = null;
         }
 
-        $issuedNow = blank($sales_invoice->our_invoice_number) && filled($validated['our_invoice_number']);
-
-        $sales_invoice->update([
+        $this->saveIssuedInvoice($sales_invoice, [
             'our_invoice_number' => $validated['our_invoice_number'],
             'our_invoice_date' => $validated['our_invoice_date'],
             'order_number' => $orderNumber,
@@ -629,21 +689,33 @@ class SalesInvoiceController extends Controller
             'invoice_total_diff_tl' => $invoiceTotalDiff,
             'invoice_total_diff_reason' => $diffReason,
             'notes' => array_key_exists('notes', $validated) ? $validated['notes'] : $sales_invoice->notes,
-        ]);
-
-        if (! empty($validated['due_date'] ?? null)) {
-            $sales_invoice->update(['due_date' => $validated['due_date']]);
-        } else {
-            $sales_invoice->refreshDueDate();
-        }
-
-        if ($issuedNow) {
-            app(DomainEvents::class)->invoiceIssued($sales_invoice->fresh(['customerCari', 'lines.pendingBilling.subscription']) ?? $sales_invoice);
-        }
+        ], $validated['due_date'] ?? null);
 
         return redirect()
             ->route('sales-invoices.index')
             ->with('success', 'Fatura bilgisi kaydedildi.');
+    }
+
+    private function saveIssuedInvoice(SalesInvoice $invoice, array $attributes, ?string $dueDate = null, bool $onlyDraft = false): void
+    {
+        DB::transaction(function () use ($invoice, $attributes, $dueDate, $onlyDraft): void {
+            Cari::query()->lockForUpdate()->findOrFail($invoice->customer_cari_id);
+            $invoice = SalesInvoice::query()->lockForUpdate()->findOrFail($invoice->id);
+            if ($onlyDraft && filled($invoice->our_invoice_number)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'sales_invoice_id' => 'Bu fatura daha önce eşleştirilmiş.',
+                ]);
+            }
+
+            $issuedNow = blank($invoice->our_invoice_number) && filled($attributes['our_invoice_number'] ?? null);
+            $invoice->fill($attributes);
+            $invoice->due_date = $dueDate ?: $invoice->computeDueDate();
+            $invoice->save();
+
+            if ($issuedNow) {
+                DB::afterCommit(fn () => app(DomainEvents::class)->invoiceIssued($invoice));
+            }
+        }, 3);
     }
 
     public function markPaid(SalesInvoice $sales_invoice): RedirectResponse

@@ -11,13 +11,7 @@
 
     @php
         $systemNetTotal = (float) ($salesInvoice->total_amount_tl ?? 0);
-        $systemVatTotal = 0.0;
-        foreach ($salesInvoice->lines as $line) {
-            $vatRate = $line->pendingBilling?->subscription?->vat_rate !== null
-                ? (float) $line->pendingBilling->subscription->vat_rate
-                : 20.0;
-            $systemVatTotal += round((float) $line->line_amount_tl * ($vatRate / 100), 2);
-        }
+        $systemVatTotal = $salesInvoice->systemVatTotalTl();
         $systemGrossTotal = $systemNetTotal + $systemVatTotal;
         $invoiceTotalDiff = $salesInvoice->invoice_total_net_tl !== null
             ? (float) $salesInvoice->invoice_total_net_tl - $systemNetTotal
@@ -138,6 +132,51 @@
             </div>
         </div>
 
+        @foreach ($salesInvoice->lines->filter(fn ($line) => $line->fee_subscription_id || $line->feeApplications->isNotEmpty()) as $line)
+            @php
+                $extraDescription = (int) old('fee_line_id') === (int) $line->id
+                    ? (string) old('fee_description')
+                    : (string) $line->description;
+            @endphp
+            <section class="rounded-xl bg-white p-4 shadow-sm sm:p-6">
+                <h2 class="mb-3 text-sm font-semibold text-gray-900">Fatura satırı açıklaması</h2>
+                @if (blank($salesInvoice->our_invoice_number) && auth()->user()->isAdmin())
+                    <form action="{{ route('sales-invoices.fee-description', [$salesInvoice, $line]) }}" method="POST"
+                          x-data="{ base: {{ \Illuminate\Support\Js::from($line->invoiceDescription('')) }}, extra: {{ \Illuminate\Support\Js::from($extraDescription) }}, withSuggestion(text) { return [this.extra.trim(), text].filter(Boolean).join(' - '); } }">
+                        @csrf
+                        @method('PATCH')
+                        <input type="hidden" name="fee_line_id" value="{{ $line->id }}">
+                        <p class="mb-4 break-words rounded-lg bg-gray-50 p-3 text-sm text-gray-800"
+                           x-text="extra.trim() ? base + ' - ' + extra.trim().replace(/[\t\r\n]+/g, ' ') : base">{{ $line->invoiceDescription() }}</p>
+                        <label for="fee-description-{{ $line->id }}" class="block text-sm font-medium text-gray-700">Ek açıklama (isteğe bağlı)</label>
+                        <textarea id="fee-description-{{ $line->id }}" name="fee_description" x-model="extra" maxlength="300" rows="2"
+                                  class="mt-1 block w-full max-w-xl rounded-md border-gray-300 text-sm">{{ $extraDescription }}</textarea>
+                        @if ($line->feeApplications->isNotEmpty())
+                            <div class="mt-3 space-y-2 text-sm text-gray-700">
+                                <p class="font-medium">Önerilen ek açıklama</p>
+                                @foreach ($line->feeApplications as $movement)
+                                    @php
+                                        $suggestion = $movement->source_contract.' sözleşmesinden devreden fiyat farkı: '
+                                            .number_format($movement->amount_cents / 100, 2, ',', '.').' TL';
+                                    @endphp
+                                    <div class="flex flex-wrap items-center gap-2" x-data="{ suggestion: {{ \Illuminate\Support\Js::from($suggestion) }} }">
+                                        <span>{{ $suggestion }}</span>
+                                        <x-secondary-button @click="extra = withSuggestion(suggestion)"
+                                                            x-bind:disabled="extra.includes(suggestion) || withSuggestion(suggestion).length > 300">
+                                            Açıklamaya ekle
+                                        </x-secondary-button>
+                                    </div>
+                                @endforeach
+                            </div>
+                        @endif
+                        <x-primary-button class="mt-3">Açıklamayı kaydet</x-primary-button>
+                    </form>
+                @else
+                    <p class="break-words text-sm text-gray-800">{{ $line->invoiceDescription() }}</p>
+                @endif
+            </section>
+        @endforeach
+
         <div class="bg-white rounded-xl shadow-sm overflow-hidden">
             <h2 class="px-4 py-3 text-sm font-semibold text-gray-700 border-b border-gray-200">Satırlar</h2>
             <div class="overflow-x-auto">
@@ -153,25 +192,34 @@
                     </thead>
                     <tbody class="bg-white divide-y divide-gray-200">
                         @foreach ($salesInvoice->lines as $line)
+                            @php($subscription = $line->subscriptionForInvoice())
                             <tr class="hover:bg-gray-50">
                                 <td class="px-4 py-3 text-sm font-medium text-gray-900">
-                                    {{ $line->pendingBilling->subscription->sozlesme_no ?? '—' }}
+                                    {{ $subscription?->sozlesme_no ?? '—' }}
                                 </td>
                                 <td class="px-4 py-3 text-sm text-gray-600">
-                                    {{ $line->pendingBilling->subscription->product?->name ?? '—' }}
+                                    {{ $subscription?->product?->name ?? '—' }}
+                                    @if ($line->fee_subscription_id)
+                                        <p class="mt-1 text-xs">Fiyat farkı</p>
+                                    @endif
+                                    @foreach ($line->feeApplications as $movement)
+                                        <p class="mt-1 text-xs">{{ $movement->source_contract }} sözleşmesinden devir · {{ number_format($movement->amount_cents / 100, 2, ',', '.') }} TL</p>
+                                    @endforeach
                                 </td>
                                 <td class="px-4 py-3 text-sm text-gray-600">
-                                    {{ $line->pendingBilling->period_start?->locale('tr')->translatedFormat('F Y') }}
+                                    {{ $line->pendingBilling?->period_start?->locale('tr')->translatedFormat('F Y') ?? '—' }}
                                 </td>
                                 <td class="px-4 py-3 text-sm text-right font-medium text-gray-900">
                                     {{ number_format((float) $line->line_amount_tl, 2, ',', '.') }} ₺
                                 </td>
                                 <td class="px-4 py-3 text-right text-sm space-x-2">
-                                    @if ($line->pendingBilling->actual_alis_tl === null || $line->pendingBilling->actual_alis_tl === '')
+                                    @if ($line->pendingBilling && blank($line->pendingBilling->actual_alis_tl))
                                         <a href="{{ route('pending-billings.supplier-invoice', [$line->pendingBilling, 'status' => 'invoiced']) }}" class="text-slate-600 hover:text-slate-900 font-medium">Alış gir</a>
                                         <span class="text-gray-300">|</span>
                                     @endif
-                                    <a href="{{ route('subscriptions.show', $line->pendingBilling->subscription) }}" class="text-slate-600 hover:text-slate-900 font-medium">Abonelik</a>
+                                    @if ($subscription)
+                                        <a href="{{ route('subscriptions.show', $subscription) }}" class="text-slate-600 hover:text-slate-900 font-medium">Abonelik</a>
+                                    @endif
                                 </td>
                             </tr>
                         @endforeach
@@ -180,11 +228,17 @@
             </div>
         </div>
 
+        @php($hasPriceDifference = $salesInvoice->lines->contains(fn ($line) => $line->fee_subscription_id || $line->feeApplications->isNotEmpty()))
         <div class="bg-white rounded-xl shadow-sm px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <p class="text-xs text-gray-500">
-                Faturalandırmayı geri almak bu kaydı siler ve bağlı siparişleri tekrar bekleyen siparişlere döndürür.
+                @if ($hasPriceDifference)
+                    Geri alınan tutar kaynak aboneliğin açık satış farkına döner. Fatura bilgisi satış farkı geçmişinde görünür.
+                @else
+                    Faturalandırmayı geri almak bu kaydı siler ve bağlı siparişleri tekrar bekleyen siparişlere döndürür.
+                @endif
             </p>
-            <form method="POST" action="{{ route('sales-invoices.revert', $salesInvoice) }}" onsubmit="return confirm('Bu faturalandırma silinecek; bağlı siparişler tekrar bekleyen siparişlere dönecek. Devam etmek istiyor musunuz?');">
+            <form method="POST" action="{{ route('sales-invoices.revert', $salesInvoice) }}"
+                  onsubmit="return confirm('{{ $hasPriceDifference ? 'Bu faturalandırma geri alınacak ve kaynak aboneliğin fiyat farkı yeniden açılacak. Devam etmek istiyor musunuz?' : 'Bu faturalandırma silinecek ve bağlı siparişler tekrar bekleyen siparişlere dönecek. Devam etmek istiyor musunuz?' }}');">
                 @csrf
                 <button type="submit" class="inline-flex items-center px-3 py-2 text-xs font-semibold rounded-lg border border-red-300 text-red-700 bg-white hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2">
                     Faturalandırmayı geri al
@@ -232,23 +286,7 @@
                         readonly
                         class="w-full h-56 text-xs font-mono border-gray-300 rounded-lg shadow-sm focus:ring-slate-500 focus:border-slate-500"
                         onfocus="this.select();"
-                    >@foreach ($salesInvoice->lines as $line)
-@php
-    $sub = $line->pendingBilling->subscription;
-    $qty = max(1, $line->pendingBilling->quantityForPeriod());
-    $unit = $qty > 0 ? ((float) $line->line_amount_tl / $qty) : (float) $line->line_amount_tl;
-    $vat = $sub->vat_rate !== null ? (float) $sub->vat_rate : 20;
-    $discount = 0;
-    $productName = $sub->product?->name ?? 'Hizmet';
-    $sozlesmeNo = $sub->sozlesme_no ?? '';
-    $descParts = array_filter([
-        $productName,
-        $sozlesmeNo ? ('Sözleşme: *' . $sozlesmeNo . '*') : null,
-    ]);
-    $desc = implode(' - ', $descParts);
-@endphp
-{{ $desc . "\t" . $qty . "\t" . number_format($unit, 2, '.', '') . "\t" . $vat . "\t" . $discount }}
-@endforeach</textarea>
+                    >{{ $salesInvoice->lines->map->atmacaLine()->implode("\n") }}</textarea>
                 </div>
             </div>
         </div>

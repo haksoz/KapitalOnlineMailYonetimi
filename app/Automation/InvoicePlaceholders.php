@@ -13,7 +13,7 @@ final class InvoicePlaceholders
      */
     public static function forInvoice(SalesInvoice $invoice): array
     {
-        $invoice->loadMissing(['customerCari', 'lines.pendingBilling.subscription.product']);
+        $invoice->loadMissing(['customerCari', 'lines.pendingBilling.subscription.product', 'lines.feeSubscription.product']);
         $cari = $invoice->customerCari;
         $amount = $invoice->payableAmountTl();
         $formattedAmount = $amount !== null
@@ -52,7 +52,7 @@ final class InvoicePlaceholders
         $seen = [];
         $rows = [];
         foreach ($invoice->lines as $line) {
-            $subscription = $line->pendingBilling?->subscription;
+            $subscription = $line->subscriptionForInvoice();
             if ($subscription === null) {
                 continue;
             }
@@ -63,7 +63,7 @@ final class InvoicePlaceholders
             $seen[$key] = true;
             $rows[] = [
                 'number' => trim((string) ($subscription->sozlesme_no ?? '')),
-                'quantity' => max(1, (int) ($subscription->quantity ?? 1)),
+                'quantity' => $line->fee_subscription_id ? 1 : max(1, (int) ($subscription->quantity ?? 1)),
                 'product' => trim((string) ($subscription->product?->name ?? '')),
             ];
         }

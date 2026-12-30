@@ -16,6 +16,20 @@
 
     <div class="bg-white rounded-xl shadow-sm p-4 sm:p-6 mb-4">
         <form method="GET" action="{{ route('admin.reports.cari-ledger') }}" class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3">
+            @if ($selectedSubscription)
+                <div class="md:col-span-3 lg:col-span-6">
+                    <label class="inline-flex items-center gap-2 text-sm text-gray-700">
+                        <input type="checkbox" name="subscription_id" value="{{ $selectedSubscription->id }}" checked class="rounded border-gray-300 text-slate-600 focus:ring-slate-500">
+                        Yalnızca {{ $selectedSubscription->sozlesme_no ?: '#'.$selectedSubscription->id }} numaralı abonelik
+                    </label>
+                </div>
+            @endif
+            <div class="md:col-span-3 lg:col-span-6">
+                <label class="inline-flex items-center gap-2 text-sm text-gray-700">
+                    <input type="checkbox" name="fee_balance" value="1" @checked($filters['fee_balance']) class="rounded border-gray-300 text-slate-600 focus:ring-slate-500">
+                    Açık satış farkını oluşturan fatura hareketleri
+                </label>
+            </div>
             <div>
                 <x-input-label for="cari_id" value="Müşteri" />
                 <select id="cari_id" name="cari_id" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-slate-500 focus:ring-slate-500">

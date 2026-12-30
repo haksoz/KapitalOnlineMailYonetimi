@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\SubscriptionFeeService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -14,6 +15,8 @@ class PendingBilling extends Model
     public const STATUS_EXPENSED = 'expensed';
     public const STATUS_CANCELLED = 'cancelled';
     public const STATUS_POSTPONED = 'postponed';
+
+    public const FEE_BALANCE_EXPRESSION = 'COALESCE(fee_difference_tl, expected_satis_tl - actual_satis_tl, -applied_fee_difference_tl, 0)';
 
     protected $table = 'pending_billings';
 
@@ -86,13 +89,18 @@ class PendingBilling extends Model
 
     public static function feeBalancesBySubscription(array $subscriptionIds): array
     {
+        return array_map(fn (int $cents) => $cents / 100.0, app(SubscriptionFeeService::class)->balances($subscriptionIds));
+    }
+
+    public static function orderFeeBalancesBySubscription(array $subscriptionIds): array
+    {
         // Older invoices may have neither difference field populated even though
         // both sales amounts are known.
         return static::query()
             ->where('status', self::STATUS_INVOICED)
             ->whereIn('subscription_id', $subscriptionIds)
             ->groupBy('subscription_id')
-            ->selectRaw('subscription_id, SUM(COALESCE(fee_difference_tl, expected_satis_tl - actual_satis_tl, -applied_fee_difference_tl, 0)) as total')
+            ->selectRaw('subscription_id, SUM('.self::FEE_BALANCE_EXPRESSION.') as total')
             ->pluck('total', 'subscription_id')
             ->map(fn ($total) => (float) $total)
             ->all();

@@ -90,23 +90,7 @@
                 <tbody class="bg-white divide-y divide-gray-200">
                     @forelse ($salesInvoices as $inv)
                         @php
-                            $atmacaLines = [];
-                            foreach ($inv->lines as $line) {
-                                $sub = $line->pendingBilling->subscription;
-                                $qty = max(1, $line->pendingBilling->quantityForPeriod());
-                                $unit = $qty > 0 ? ((float) $line->line_amount_tl / $qty) : (float) $line->line_amount_tl;
-                                $vat = $sub->vat_rate !== null ? (float) $sub->vat_rate : 20;
-                                $discount = 0;
-                                $productName = $sub->product?->name ?? 'Hizmet';
-                                $sozlesmeNo = $sub->sozlesme_no ?? '';
-                                $descParts = array_filter([
-                                    $productName,
-                                    $sozlesmeNo ? ('Sözleşme: *' . $sozlesmeNo . '*') : null,
-                                ]);
-                                $desc = implode(' - ', $descParts);
-                                $atmacaLines[] = $desc . "\t" . $qty . "\t" . number_format($unit, 2, '.', '') . "\t" . $vat . "\t" . $discount;
-                            }
-                            $atmacaTextRow = implode("\n", $atmacaLines);
+                            $atmacaTextRow = $inv->lines->map->atmacaLine()->implode("\n");
                         @endphp
                         <tr class="hover:bg-gray-50">
                             <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-600">

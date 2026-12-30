@@ -207,6 +207,10 @@
         </div>
         @endif
 
+        @if ($feeHistory->isNotEmpty())
+            <x-subscription-fee-history :fee-history="$feeHistory" :subscription="$subscription" />
+        @endif
+
         <div class="bg-white rounded-xl shadow-sm overflow-hidden" x-data="{
             totals: null,
             loading: false,
@@ -227,7 +231,12 @@
             fmt(n) { return n == null ? '—' : Number(n).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
         }">
             <div class="px-4 py-3 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <h2 class="text-sm font-semibold text-gray-700">Bekleyen ve faturalanan siparişlerin özeti</h2>
+                <div>
+                    <h2 class="text-sm font-semibold text-gray-700">Bekleyen ve faturalanan siparişlerin özeti</h2>
+                    <p class="mt-1 text-sm text-gray-600">
+                        Açık satış farkı <strong class="text-gray-900">{{ number_format($openSalesDifference, 2, ',', '.') }} TL</strong>
+                    </p>
+                </div>
                 <button type="button" @click="loadTotals()" :disabled="loading"
                     class="inline-flex items-center justify-center min-h-[38px] px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-500 focus:ring-offset-2 disabled:opacity-50">
                     <span x-show="!loading">Finansal Toplamlar</span>
@@ -237,21 +246,21 @@
             <div x-show="totals || error" x-cloak class="px-4 py-3 border-b border-gray-200 bg-gray-50"
                 x-transition:enter="transition ease-out duration-150" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100">
                 <p x-show="error" class="text-sm text-red-600" x-text="error"></p>
-                <dl x-show="totals && !error" class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+                <dl x-show="totals && !error" class="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
                     <div>
-                        <dt class="text-gray-500">Beklenen satış (TL)</dt>
-                        <dd class="font-medium text-gray-900" x-text="fmt(totals?.expected_satis_tl)"></dd>
-                    </div>
-                    <div>
-                        <dt class="text-gray-500">Gerçekleşen alış (TL)</dt>
+                        <dt class="text-gray-600">Gerçekleşen alış (TL)</dt>
                         <dd class="font-medium text-gray-900" x-text="fmt(totals?.actual_alis_tl)"></dd>
                     </div>
                     <div>
-                        <dt class="text-gray-500">Gerçekleşen satış (TL)</dt>
+                        <dt class="text-gray-600">Beklenen satış (TL)</dt>
+                        <dd class="font-medium text-gray-900" x-text="fmt(totals?.expected_satis_tl)"></dd>
+                    </div>
+                    <div>
+                        <dt class="text-gray-600">Gerçekleşen satış (TL)</dt>
                         <dd class="font-medium text-gray-900" x-text="fmt(totals?.actual_satis_tl)"></dd>
                     </div>
                     <div>
-                        <dt class="text-gray-500">Fark (TL)</dt>
+                        <dt class="text-gray-600">Fark (TL)</dt>
                         <dd class="font-medium" :class="totals && totals.fark_tl > 0 ? 'text-red-600' : 'text-gray-900'" x-text="fmt(totals?.fark_tl)"></dd>
                     </div>
                 </dl>
@@ -262,15 +271,27 @@
                         <tr>
                             <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Dönem</th>
                             <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Durum</th>
-                            <th scope="col" class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Beklenen satış (TL)</th>
-                            <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Tedarik fatura no</th>
                             <th scope="col" class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Gerçekleşen alış (TL)</th>
+                            <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Tedarik fatura no</th>
+                            <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Satış fatura no</th>
+                            <th scope="col" class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Beklenen satış (TL)</th>
                             <th scope="col" class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Gerçekleşen satış (TL)</th>
                             <th scope="col" class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Fark (TL)</th>
                         </tr>
                     </thead>
                     <tbody class="bg-white divide-y divide-gray-200">
-                        @forelse ($orderSummaries as $pb)
+                        @forelse ($orderSummaries as $entry)
+                            @if ($entry instanceof \App\Models\SubscriptionFeeMovement)
+                                @include('subscriptions.fee-summary-row', ['movement' => $entry])
+                                @continue
+                            @endif
+                            @php
+                                $pb = $entry;
+                                $farkTl = $pb->fee_difference_tl;
+                                if ($farkTl === null && $pb->expected_satis_tl !== null && $pb->expected_satis_tl !== '' && $pb->actual_satis_tl !== null && $pb->actual_satis_tl !== '') {
+                                    $farkTl = (float) $pb->expected_satis_tl - (float) $pb->actual_satis_tl;
+                                }
+                            @endphp
                             <tr class="hover:bg-gray-50">
                                 <td class="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">
                                     {{ $pb->period_start?->format('d.m.Y') }} — {{ $pb->period_end?->format('d.m.Y') }}
@@ -285,31 +306,28 @@
                                     @endif
                                 </td>
                                 <td class="px-4 py-3 whitespace-nowrap text-sm text-right text-gray-700">
-                                    {{ $pb->expected_satis_tl !== null ? number_format((float) $pb->expected_satis_tl, 2, ',', '.') : '—' }}
+                                    {{ $pb->actual_alis_tl !== null ? number_format((float) $pb->actual_alis_tl, 2, ',', '.') : '—' }}
                                 </td>
                                 <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-700">
                                     {{ $pb->supplier_invoice_number ?? '—' }}
                                 </td>
+                                <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-700">
+                                    <x-sales-invoice-reference :invoice="$pb->salesInvoiceLine?->salesInvoice" />
+                                </td>
                                 <td class="px-4 py-3 whitespace-nowrap text-sm text-right text-gray-700">
-                                    {{ $pb->actual_alis_tl !== null ? number_format((float) $pb->actual_alis_tl, 2, ',', '.') : '—' }}
+                                    {{ $pb->expected_satis_tl !== null ? number_format((float) $pb->expected_satis_tl, 2, ',', '.') : '—' }}
                                 </td>
                                 <td class="px-4 py-3 whitespace-nowrap text-sm text-right text-gray-700">
                                     {{ $pb->actual_satis_tl !== null ? number_format((float) $pb->actual_satis_tl, 2, ',', '.') : '—' }}
                                 </td>
-                                @php
-                                    $farkTl = $pb->fee_difference_tl;
-                                    if ($farkTl === null && $pb->expected_satis_tl !== null && $pb->expected_satis_tl !== '' && $pb->actual_satis_tl !== null && $pb->actual_satis_tl !== '') {
-                                        $farkTl = (float) $pb->expected_satis_tl - (float) $pb->actual_satis_tl;
-                                    }
-                                @endphp
                                 <td class="px-4 py-3 whitespace-nowrap text-sm text-right {{ $farkTl !== null && (float) $farkTl > 0 ? 'text-red-600' : 'text-gray-700' }}">
                                     {{ $farkTl !== null ? number_format((float) $farkTl, 2, ',', '.') : '—' }}
                                 </td>
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="7" class="px-4 py-8 text-center text-sm text-gray-500">
-                                    Bu aboneliğe ait bekleyen veya faturalanmış sipariş bulunmuyor.
+                                <td colspan="8" class="px-4 py-8 text-center text-sm text-gray-500">
+                                    Bu aboneliğe ait sipariş veya satış farkı işlemi bulunmuyor.
                                 </td>
                             </tr>
                         @endforelse
@@ -322,5 +340,6 @@
                 </div>
             @endif
         </div>
+
     </div>
 </x-app-layout>
